@@ -2,6 +2,17 @@
  * j2534_uds_read.c - liest per J2534 (rohes CAN, eigenes ISO-TP wie der VW-Layer) einen UDS-DID.
  * Nur lesende Dienste. Aufruf: j2534_uds_read.exe <dll> <req-id hex> <resp-id hex> <uds-hex ...>
  * Beispiel: j2534_uds_read.exe vas5054a_j2534.dll 710 77A 22 F1 87
+ *
+ * Erlaubte Dienste (erstes UDS-Byte), technisch durchgesetzt VOR LoadLibrary:
+ *   0x22 ReadDataByIdentifier, 0x19 ReadDTCInformation, 0x3E TesterPresent,
+ *   0x1A ReadEcuIdentification (KWP), 0x09 / 0x01 (OBD).
+ * Anfrage max. 7 Byte (Single Frame), jedes Byte 00..FF.
+ * J2534_REPEAT=n: n-mal Connect/Anfrage/Disconnect (wie der VW-Layer bei Steuergeraete-Proben).
+ *
+ * Exitcodes: 0 = ALLE Durchlaeufe mit vollstaendiger Antwort,
+ *            1 = Aufruf falsch, LoadLibrary/Exporte, Open oder Connect fehlgeschlagen,
+ *            2 = Dienst nicht erlaubt (abgelehnt, nichts geoeffnet),
+ *            3 = mindestens ein Durchlauf ohne vollstaendige Antwort.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -20,6 +31,12 @@ typedef long (__stdcall *PFilter)(unsigned long, unsigned long, PT_MSG *, PT_MSG
 static PRW Write, Read;
 static unsigned long ch;
 
+/* Whitelist der nur lesenden Dienste (erstes Nutzbyte) */
+static int sid_allowed(unsigned char sid)
+{
+    return sid == 0x22 || sid == 0x19 || sid == 0x3E || sid == 0x1A || sid == 0x09 || sid == 0x01;
+}
+
 static void send_frame(unsigned long id, const unsigned char *d, int n)
 {
     PT_MSG m; unsigned long k = 1; int i;
@@ -32,22 +49,32 @@ static void send_frame(unsigned long id, const unsigned char *d, int n)
 int main(int argc, char **argv)
 {
     if (argc < 5) { printf("Aufruf: %s <dll> <req> <resp> <uds-bytes...>\n", argv[0]); return 1; }
+    if (argc - 4 > 7) { printf("Anfrage zu lang: max. 7 Byte (Single Frame)\n"); return 1; }
+    unsigned char uds[64]; int n = 0, i;
+    for (i = 4; i < argc; i++) {
+        char *e; unsigned long b = strtoul(argv[i], &e, 16);
+        if (e == argv[i] || *e || b > 0xFF) { printf("Ungueltiges Byte '%s'\n", argv[i]); return 1; }
+        uds[n++] = (unsigned char)b;
+    }
+    if (!sid_allowed(uds[0])) {
+        printf("Dienst 0x%02X nicht erlaubt - nur lesende Dienste 22, 19, 3E, 1A, 09, 01. Abbruch.\n", uds[0]);
+        return 2;
+    }
+
     HMODULE h = LoadLibraryA(argv[1]);
     if (!h) { printf("LoadLibrary Fehler %lu\n", GetLastError()); return 1; }
     POpen Open = (POpen)GetProcAddress(h, "PassThruOpen"); PClose Close = (PClose)GetProcAddress(h, "PassThruClose");
     PConnect Connect = (PConnect)GetProcAddress(h, "PassThruConnect"); PDisconnect Disc = (PDisconnect)GetProcAddress(h, "PassThruDisconnect");
     PFilter Filter = (PFilter)GetProcAddress(h, "PassThruStartMsgFilter");
     Write = (PRW)GetProcAddress(h, "PassThruWriteMsgs"); Read = (PRW)GetProcAddress(h, "PassThruReadMsgs");
+    if (!Open || !Close || !Connect || !Disc || !Filter || !Write || !Read) { printf("Exporte fehlen\n"); return 1; }
     unsigned long req = strtoul(argv[2], NULL, 16), resp = strtoul(argv[3], NULL, 16), dev, fid;
-    unsigned char uds[64]; int n = 0, i;
-    for (i = 4; i < argc && n < 7; i++) uds[n++] = (unsigned char)strtoul(argv[i], NULL, 16);
-    DWORD t0 = GetTickCount();
-    if (Open(NULL, &dev)) { printf("Open fehlgeschlagen\n"); return 2; }
-    /* J2534_REPEAT=n: n-mal Connect/Anfrage/Disconnect wie der VW-Layer bei Steuergeraete-Proben */
-    int rep = getenv("J2534_REPEAT") ? atoi(getenv("J2534_REPEAT")) : 1, r, ok = 0;
-    for (r = 0; r < (rep < 1 ? 1 : rep); r++) {
+    if (Open(NULL, &dev)) { printf("Open fehlgeschlagen\n"); return 1; }
+    int rep = getenv("J2534_REPEAT") ? atoi(getenv("J2534_REPEAT")) : 1, r, good = 0, connfail = 0;
+    if (rep < 1) rep = 1;
+    for (r = 0; r < rep; r++) {
     DWORD tc = GetTickCount();
-    if (Connect(dev, 5, 0x800, 500000, &ch)) { printf("Connect fehlgeschlagen\n"); return 2; }
+    if (Connect(dev, 5, 0x800, 500000, &ch)) { printf("Connect fehlgeschlagen (Durchlauf %d)\n", r + 1); connfail = 1; break; }
     printf("Connect %lu ms\n", GetTickCount() - tc);
     PT_MSG mask, pat; memset(&mask, 0, sizeof(mask)); memset(&pat, 0, sizeof(pat)); mask.P = pat.P = 5; mask.Ds = pat.Ds = 4;
     Filter(ch, 1, &mask, &pat, NULL, &fid);
@@ -81,12 +108,12 @@ int main(int argc, char **argv)
         printf(" | \"");
         for (i = 3; i < total; i++) putchar(buf[i] >= 0x20 && buf[i] < 0x7F ? buf[i] : '.');
         printf("\"\n");
+        good++;
     }
     Disc(ch);
-    ok = done;
     }
     Close(dev);
-    (void)t0;
-    int done = ok;
-    return done ? 0 : 3;
+    if (rep > 1) printf("Durchlaeufe %d, davon vollstaendig %d\n", rep, good);
+    if (connfail) return 1;
+    return good == rep ? 0 : 3;
 }

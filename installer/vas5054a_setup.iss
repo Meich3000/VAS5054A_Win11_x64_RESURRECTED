@@ -64,6 +64,8 @@ begin
          '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\vas5054a_setup.ps1') + '" -Action Install',
          '', SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
       SuppressibleMsgBox('Die Einrichtung ist fehlgeschlagen (Rückgabe ' + IntToStr(rc) + ').' + #13#10 +
+             'Die bis dahin vorgenommenen Änderungen am System wurden zurückgenommen (Einzelheiten im Protokoll).' + #13#10 +
+             'Bitte das Programm über Einstellungen > Apps deinstallieren und nach Behebung der Ursache erneut installieren.' + #13#10 +
              'Protokoll: ' + ExpandConstant('{commonappdata}\VAS5054A_J2534\setup.log'), mbError, MB_OK, IDOK);
   end;
 end;

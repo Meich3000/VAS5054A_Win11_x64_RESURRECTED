@@ -61,6 +61,8 @@ typedef struct Channel {
 
     /* Empfang */
     HANDLE  thread;
+    HMODULE selfRef;                  /* DLL-Referenz des Lesethreads           */
+    BOOL    stuck;                    /* Lesethread hat nicht rechtzeitig beendet */
     HANDLE  stopEvt;                  /* manuell                                */
     HANDLE  resumeEvt;                /* automatisch, Gegendruck aufheben       */
     volatile LONG stop;
@@ -79,6 +81,8 @@ typedef struct Channel {
     DWORD   txLen;
     BYTE   *tx;
 } Channel;
+
+static volatile LONG g_stuckThreads;      /* Lesethreads, die sich nicht beenden liessen */
 
 typedef struct Device {
     WORD    pid;
@@ -283,6 +287,10 @@ static BOOL rx_process(Channel *c, const BYTE *b, DWORD n)
         c->rxRemain = b[4] | (b[5] << 8);
         b += 6; n -= 6;
     }
+    if ((LONG)n >= ring_free(c)) {             /* nie ungelesene Daten ueberschreiben */
+        LOG1("rx ch%d: Ring voll (%lu Byte, frei %ld)", c->idx, n, ring_free(c));
+        goto bad;
+    }
     if ((LONG)n < c->rxRemain) {
         ring_put(c, b, (LONG)n, FALSE);
         c->rxRemain -= (LONG)n;
@@ -309,13 +317,18 @@ static DWORD WINAPI rx_thread(LPVOID p)
 {
     Channel *c = (Channel *)p;
     Device *d = c->dev;
+    HMODULE self = c->selfRef;
+    DWORD code = 0;
     OVERLAPPED ov = { 0 };
     ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
     LOG2("rx ch%d: Thread gestartet, EP 0x%02X", c->idx, c->epIn);
     for (;;) {
         if (c->stop) break;
         EnterCriticalSection(&c->rxcs);
-        if (ring_free(c) <= URB_SIZE) {                       /* Gegendruck wie Treiber */
+        /* Gegendruck wie Treiber - aber nur, wenn der Verbraucher Platz schaffen kann: Solange eine
+           Nachricht noch unvollstaendig ist und nichts Fertiges im Ring liegt, wuerde eine Pause nie
+           aufgeloest. Der Rest einer Nachricht (max. 65535 Byte) passt dann immer in den freien Ring. */
+        if (ring_free(c) <= URB_SIZE && ring_used(c, c->wrCommitted) > 0) {
             c->paused = TRUE;
             LeaveCriticalSection(&c->rxcs);
             HANDLE w[2] = { c->stopEvt, c->resumeEvt };
@@ -347,12 +360,15 @@ static DWORD WINAPI rx_thread(LPVOID p)
     }
     CloseHandle(ov.hEvent);
     LOG2("rx ch%d: Thread beendet", c->idx);
-    return 0;
+    goto out;
 fail:
     CloseHandle(ov.hEvent);
     if (c->errEvt) SetEvent(c->errEvt);              /* wie Treiber: Error-Event, Lesung stoppt */
     LOG1("rx ch%d: Error-Event gesetzt, Empfang gestoppt", c->idx);
-    return 1;
+    code = 1;
+out:
+    FreeLibraryAndExitThread(self, code);           /* Referenz aus chan_start_io freigeben */
+    return code;
 }
 
 /* ------------------------------------------------------------------ Kanaele */
@@ -371,7 +387,12 @@ static void chan_stop_io(Channel *c)
     Sleep(100);
     SetEvent(c->stopEvt);
     WinUsb_AbortPipe(d->wu, c->epIn);
-    WaitForSingleObject(c->thread, 5000);
+    if (WaitForSingleObject(c->thread, 5000) != WAIT_OBJECT_0) {
+        /* Thread laeuft noch: Puffer nicht freigeben (sonst Zugriff auf freigegebenen Speicher) */
+        LOG1("ch%d: Lesethread nach 5 s nicht beendet, Puffer bleiben bestehen", c->idx);
+        c->stuck = TRUE;
+        InterlockedIncrement(&g_stuckThreads);
+    }
     CloseHandle(c->thread);
     c->thread = NULL;
 }
@@ -402,7 +423,12 @@ static BOOL chan_start_io(Channel *c)
     InterlockedExchange(&c->stop, 0);
     ResetEvent(c->stopEvt);
     ResetEvent(c->resumeEvt);
+    /* Der Lesethread haelt eine eigene DLL-Referenz und gibt sie mit FreeLibraryAndExitThread frei:
+       Die DLL wird so nie unter einem laufenden Thread entladen. */
+    c->selfRef = NULL;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)(void *)rx_thread, &c->selfRef)) return FALSE;
     c->thread = CreateThread(NULL, 0, rx_thread, c, 0, NULL);
+    if (!c->thread) { FreeLibrary(c->selfRef); c->selfRef = NULL; }
     return c->thread != NULL;
 }
 
@@ -410,6 +436,7 @@ static void chan_free(Channel *c)
 {
     if (!c) return;
     chan_stop_io(c);
+    if (c->stuck) return;                            /* Thread lebt noch: Kanal bewusst nicht freigeben */
     if (c->stopEvt) CloseHandle(c->stopEvt);
     if (c->resumeEvt) CloseHandle(c->resumeEvt);
     DeleteCriticalSection(&c->rxcs);
@@ -550,6 +577,7 @@ static void dev_close(Device *d)
     int i;
     if (!d) return;
     for (i = 0; i < MAX_CHANNELS; i++) { chan_free(d->ch[i]); d->ch[i] = NULL; }
+    if (g_stuckThreads) { LOG1("Geraet bleibt geoeffnet: ein Lesethread laeuft noch"); return; }   /* kein WinUsb_Free unter laufendem Thread */
     if (d->wu) WinUsb_Free(d->wu);
     if (d->file && d->file != INVALID_HANDLE_VALUE) CloseHandle(d->file);
     free(d->appData);
@@ -731,7 +759,7 @@ int EXPORT ReadData(DWORD h, int chan, BYTE *buf, DWORD size)
         if (c->rd == RING_SIZE) c->rd = 0;
     }
     BOOL more = avail > n;
-    BOOL resume = c->paused && ring_free(c) > URB_SIZE;
+    BOOL resume = c->paused && (ring_free(c) > URB_SIZE || ring_used(c, c->wrCommitted) == 0);
     if (resume) c->paused = FALSE;
     LeaveCriticalSection(&c->rxcs);
     if (more) SetEvent(c->dataEvt);                 /* wie Treiber @0x106dc */
@@ -877,19 +905,16 @@ int EXPORT GetUsbEDICs(BYTE *buf, int *count)
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
 {
-    int i;
     (void)inst;
     if (reason == DLL_PROCESS_ATTACH) {
         InitializeCriticalSection(&g_cs);
         InitializeCriticalSection(&g_logcs);
         load_config();
         LOG1("edicusb_winusb geladen (Prozess %lu)", GetCurrentProcessId());
-    } else if (reason == DLL_PROCESS_DETACH) {
-        if (reserved == NULL) {                       /* FreeLibrary, kein Prozessende */
-            for (i = 0; i < MAX_HANDLES; i++) { dev_close(g_slots[i]); g_slots[i] = NULL; }
-        }
-        DeleteCriticalSection(&g_cs);
-        DeleteCriticalSection(&g_logcs);
     }
+    /* DLL_PROCESS_DETACH: keine Aufraeumarbeit. Unter der Loader-Sperre darf nicht auf Threads
+       gewartet werden; laufende Lesethreads halten ohnehin eine eigene DLL-Referenz. Offene Geraete
+       schliesst der Aufrufer mit CloseDevice, beim Prozessende raeumt Windows auf. */
+    (void)reserved;
     return TRUE;
 }

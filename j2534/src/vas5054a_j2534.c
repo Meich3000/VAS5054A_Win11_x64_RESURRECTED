@@ -18,7 +18,7 @@
 #include <stdarg.h>
 #include "pdu_min.h"
 
-#define SHIM_VERSION "0.2.4"
+#define SHIM_VERSION "1.0.1"
 
 /* ------------------------------------------------------------------ J2534 */
 #define STATUS_NOERROR            0x00
@@ -29,11 +29,17 @@
 #define ERR_FAILED                0x07
 #define ERR_DEVICE_NOT_CONNECTED  0x08
 #define ERR_INVALID_MSG           0x0A
+#define ERR_EXCEEDED_LIMIT        0x0C
 #define ERR_DEVICE_IN_USE         0x0E
 #define ERR_INVALID_IOCTL_ID      0x0F
 #define ERR_BUFFER_EMPTY          0x10
 #define ERR_CHANNEL_IN_USE        0x14
+#define ERR_INVALID_FILTER_ID     0x16
 #define ERR_INVALID_DEVICE_ID     0x1A
+
+#define PASS_FILTER     1
+#define BLOCK_FILTER    2
+#define CFG_LOOPBACK    0x03
 
 #define PROTO_CAN       5
 #define TX_MSG_TYPE     0x00000001
@@ -78,6 +84,12 @@ static int    g_preload[MAX_LINKS];
 static int    g_npreload;
 static int    g_funcViaPair = -1;   /* Paar, ueber dessen Link funktionale Anfragen gehen (Standard Gateway 0x710) */
 static BYTE   g_lastSid[MAX_PAIRS];  /* SID der letzten physikalischen Anfrage je Paar */
+
+/* J2534-Kanalzustand: Konfiguration (SET_CONFIG) und Nachrichtenfilter; bei jedem Connect zurueckgesetzt */
+#define MAX_FILTERS 10
+typedef struct { BOOL used; unsigned long type, len; BYTE mask[12], pat[12]; } MsgFilter;
+static unsigned long g_cfg[0x40];
+static MsgFilter     g_filters[MAX_FILTERS];
 
 /* ------------------------------------------------------------------ D-PDU */
 static HMODULE g_pduLib;
@@ -221,8 +233,31 @@ static ULONG now_us(void)
     return (ULONG)(((c.QuadPart - g_qp0.QuadPart) * 1000000) / g_qpf.QuadPart);
 }
 
+/* J2534-Filter fuer empfangene Frames: durchgelassen, wenn kein Sperrfilter und mindestens ein
+   Durchlassfilter passt (ohne Durchlassfilter wird nichts empfangen). Aufrufer haelt g_cs. */
+static BOOL filter_pass(const BYTE *data, int len)
+{
+    int i; unsigned long k; BOOL pass = FALSE;
+    for (i = 0; i < MAX_FILTERS; i++) {
+        const MsgFilter *f = &g_filters[i];
+        if (!f->used || (int)f->len > len) continue;
+        BOOL match = TRUE;
+        for (k = 0; k < f->len && match; k++) if ((data[k] & f->mask[k]) != (f->pat[k] & f->mask[k])) match = FALSE;
+        if (match && f->type == BLOCK_FILTER) return FALSE;
+        if (match && f->type == PASS_FILTER) pass = TRUE;
+    }
+    return pass;
+}
+
 static void q_push(UNUM32 id, const BYTE *d, int dlc, ULONG rxStatus)
 {
+    if (rxStatus & TX_MSG_TYPE) { if (!g_cfg[CFG_LOOPBACK]) return; }   /* Echo nur bei LOOPBACK=1 */
+    else {
+        BYTE hdr[12]; int n = 4 + (dlc > 8 ? 8 : dlc);
+        hdr[0] = (BYTE)(id >> 24); hdr[1] = (BYTE)(id >> 16); hdr[2] = (BYTE)(id >> 8); hdr[3] = (BYTE)id;
+        memcpy(hdr + 4, d, n - 4);
+        if (!filter_pass(hdr, n)) { LOG3("  Frame %08lX vom Filter verworfen", id); return; }
+    }
     int next = (g_rxHead + 1) % RXQ_SIZE;
     if (next == g_rxTail) { LOG1("RX-Queue voll, Frame verworfen"); return; }
     QFrame *f = &g_rxq[g_rxHead];
@@ -245,7 +280,8 @@ static void q_push_padded(UNUM32 id, const BYTE *d, int n)
 }
 
 /* ------------------------------------------------------------------ ISO-TP: Layer -> ECU */
-typedef struct { BOOL used; UNUM32 id; int total, have; BYTE sn; BYTE buf[4096]; } Reasm;
+typedef struct { BOOL used; UNUM32 id; int total, have; BYTE sn; DWORD lastTick; BYTE buf[4096]; } Reasm;
+#define REASM_TIMEOUT_MS 1000   /* ISO 15765-2 N_Cr */
 static Reasm g_reasm[MAX_REASM];
 
 /* ------------------------------------------------------------------ ISO-TP: ECU -> Layer */
@@ -411,7 +447,8 @@ static Link *link_open(int pi, UNUM32 funcId)
 {
     int i, lru = -1; Link *l = NULL; DWORD oldest = 0;
     int used = 0;
-    for (i = 0; i < MAX_LINKS; i++) if (g_links[i].used) used++;
+    for (i = 0; i < MAX_LINKS; i++) if (g_links[i].used && g_links[i].pi >= 0) used++;   /* Limit gilt fuer physikalische Links */
+    if (pi < 0) used = 0;                                                                  /* Sendeverbindungen verdraengen nichts */
     for (i = 0; i < MAX_LINKS; i++) if (!g_links[i].used) { l = &g_links[i]; break; }
     if (used >= g_maxLinks || !l) {
         for (i = 0; i < MAX_LINKS; i++)
@@ -444,6 +481,11 @@ static Link *link_open(int pi, UNUM32 funcId)
     { PDU_COP_CTRL_DATA c; memset(&c, 0, sizeof(c)); UNUM32 hc; pStartCoP(g_hMod, h, PDU_COPT_UPDATEPARAM, 0, NULL, &c, NULL, &hc); }
     l->used = TRUE; l->pi = pi; l->funcId = pi >= 0 ? 0 : funcId; l->hCLL = h; l->lastUse = GetTickCount();
     l->hRxCop = pi >= 0 ? start_rx_cop(h) : PDU_HANDLE_UNDEF;
+    if (pi >= 0 && l->hRxCop == PDU_HANDLE_UNDEF) {      /* ohne Empfaenger ist der Link nicht betriebsbereit */
+        LOG1("Link 0x%lX: Empfaenger nicht gestartet, Link verworfen", g_pairs[pi].req);
+        pDisconnect(g_hMod, h); pDestroyCLL(g_hMod, h); memset(l, 0, sizeof(*l));
+        return NULL;
+    }
     if (pi >= 0) LOG1("Link 0x%lX/0x%lX offen (CLL %lu, %d Links)", g_pairs[pi].req, g_pairs[pi].resp, h, used + 1);
     else LOG1("Sendeverbindung funktional 0x%lX offen (CLL %lu, %d Links)", funcId, h, used + 1);
     return l;
@@ -517,9 +559,8 @@ static void handle_result(PDU_EVENT_ITEM *ev)
     LeaveCriticalSection(&g_cs);
 }
 
-static DWORD WINAPI worker(LPVOID unused)
+static DWORD WINAPI worker(LPVOID self)
 {
-    (void)unused;
     while (!g_stop) {
         WaitForSingleObject(g_pduEvt, 20);
         if (g_stop) break;
@@ -529,6 +570,10 @@ static DWORD WINAPI worker(LPVOID unused)
               UNUM32 r = g_seg[i].respId;
               LOG1("Kein FC vom Layer fuer %08lX, Zerlegung verworfen", r);
               free(g_seg[i].data); memset(&g_seg[i], 0, sizeof(Seg)); pend_flush(r);
+          }
+          for (i = 0; i < MAX_REASM; i++) if (g_reasm[i].used && t - g_reasm[i].lastTick > REASM_TIMEOUT_MS) {
+              LOG1("Kein CF vom Layer auf %08lX innerhalb %d ms, Nachricht verworfen", g_reasm[i].id, REASM_TIMEOUT_MS);
+              g_reasm[i].used = FALSE;
           } }
         LeaveCriticalSection(&g_cs);
         int li;
@@ -547,13 +592,17 @@ static DWORD WINAPI worker(LPVOID unused)
                     UNUM32 st = ev->pData ? *(UNUM32 *)ev->pData : 0;
                     LOG3("  [CLL %lu] Status hCoP=0x%lX: 0x%lX", hCLL, ev->hCop, st);
                     EnterCriticalSection(&g_pcs);
-                    if (g_links[li].used && ev->hCop == g_links[li].hRxCop && (st == PDU_COPST_FINISHED || st == PDU_COPST_CANCELLED) && !g_stop)
+                    if (g_links[li].used && ev->hCop == g_links[li].hRxCop && (st == PDU_COPST_FINISHED || st == PDU_COPST_CANCELLED) && !g_stop) {
                         g_links[li].hRxCop = start_rx_cop(hCLL);
+                        if (g_links[li].hRxCop == PDU_HANDLE_UNDEF) LOG1("[CLL %lu] Empfaenger konnte nicht neu gestartet werden", hCLL);
+                    }
                     LeaveCriticalSection(&g_pcs);
                     break; }
                 case PDU_IT_ERROR: {
                     PDU_ERROR_DATA *e = (PDU_ERROR_DATA *)ev->pData;
-                    LOG2("  [CLL %lu] D-PDU-Fehler hCoP=0x%lX: 0x%lX extra 0x%lX", hCLL, ev->hCop, e ? e->ErrorCodeId : 0, e ? e->ExtraErrorInfoId : 0);
+                    /* 0x100A7 (Filter-Hinweis nach Connect) ist bekannt und folgenlos; alles andere sichtbar machen */
+                    if (e && e->ExtraErrorInfoId == 0x100A7) LOG2("  [CLL %lu] D-PDU-Hinweis 0x%lX extra 0x100A7", hCLL, e->ErrorCodeId);
+                    else LOG1("[CLL %lu] D-PDU-Fehler hCoP=0x%lX: 0x%lX extra 0x%lX", hCLL, ev->hCop, e ? e->ErrorCodeId : 0, e ? e->ExtraErrorInfoId : 0);
                     break; }
                 default: break;
                 }
@@ -561,6 +610,7 @@ static DWORD WINAPI worker(LPVOID unused)
             }
         }
     }
+    FreeLibraryAndExitThread((HMODULE)self, 0);   /* gibt die in PassThruConnect gezogene DLL-Referenz frei */
     return 0;
 }
 
@@ -678,6 +728,8 @@ long API PassThruConnect(unsigned long DeviceID, unsigned long ProtocolID, unsig
     EnterCriticalSection(&g_cs);
     g_rxHead = g_rxTail = 0;
     memset(g_reasm, 0, sizeof(g_reasm));
+    memset(g_cfg, 0, sizeof(g_cfg));             /* J2534-Standard: LOOPBACK aus, keine Filter */
+    memset(g_filters, 0, sizeof(g_filters));
     LeaveCriticalSection(&g_cs);
     g_stop = 0;
     g_chanOpen = TRUE;
@@ -686,7 +738,17 @@ long API PassThruConnect(unsigned long DeviceID, unsigned long ProtocolID, unsig
     g_linksBaud = BaudRate;
     LeaveCriticalSection(&g_pcs);
     if (g_npreload && !opened) { channel_close(); links_close_all(); return fail(ERR_FAILED, "kein Link konnte geoeffnet werden"); }
-    if (!g_worker) g_worker = CreateThread(NULL, 0, worker, NULL, 0, NULL);
+    if (!g_worker) {
+        /* Der Worker haelt eine eigene Referenz auf die DLL und gibt sie beim Beenden frei
+           (FreeLibraryAndExitThread). So wird die DLL nie entladen, solange er laeuft. */
+        HMODULE self = NULL;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)(void *)worker, &self) ||
+            !(g_worker = CreateThread(NULL, 0, worker, self, 0, NULL))) {
+            if (self) FreeLibrary(self);
+            channel_close(); links_close_all();
+            return fail(ERR_FAILED, "Empfangsthread konnte nicht gestartet werden");
+        }
+    }
     *pChannelID = 1;
     return STATUS_NOERROR;
 }
@@ -696,7 +758,10 @@ static void links_close_all(void)
 {
     int i;
     g_stop = 1; SetEvent(g_pduEvt);
-    if (g_worker) { WaitForSingleObject(g_worker, 3000); CloseHandle(g_worker); g_worker = NULL; }
+    if (g_worker) {
+        if (WaitForSingleObject(g_worker, 5000) != WAIT_OBJECT_0) LOG1("Empfangsthread nach 5 s nicht beendet");
+        CloseHandle(g_worker); g_worker = NULL;
+    }
     EnterCriticalSection(&g_pcs);
     for (i = 0; i < MAX_LINKS; i++) link_close(&g_links[i]);
     LeaveCriticalSection(&g_pcs);
@@ -753,7 +818,9 @@ long API PassThruReadMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg, unsigned 
     return got ? STATUS_NOERROR : ERR_BUFFER_EMPTY;
 }
 
-/* Ein Frame vom Layer verarbeiten (Aufrufer haelt g_cs). Rueckgabe 1: out/outLen an ECU senden */
+/* Ein Frame vom Layer verarbeiten (Aufrufer haelt g_cs).
+   Rueckgabe 1: vollstaendige Nachricht in out/outLen an die ECU senden; 0: lokal verarbeitet
+   (FF, FC, CF ohne Abschluss, ID ohne Paar); -1: ungueltige ISO-TP-Folge, Nachricht verworfen. */
 static int on_layer_frame(UNUM32 id, const BYTE *d, int dlc, BYTE **out, int *outLen)
 {
     BYTE pci = (BYTE)(d[0] >> 4);
@@ -762,17 +829,17 @@ static int on_layer_frame(UNUM32 id, const BYTE *d, int dlc, BYTE **out, int *ou
     if (pi < 0 && !func) { LOG2("Frame auf %08lX ohne Paar, nicht weitergegeben", id); return 0; }
     if (pci == 0) {
         int L = d[0] & 0x0F;
-        if (L == 0 || L > dlc - 1) return 0;
+        if (L == 0 || L > dlc - 1) { LOG1("Single Frame auf %08lX mit Laenge %d ungueltig", id, L); return -1; }
         *out = (BYTE *)malloc(L); memcpy(*out, d + 1, L); *outLen = L; return 1;
     }
     if (pci == 1 && !func) {
         int total = ((d[0] & 0x0F) << 8) | d[1], i;
         Reasm *r = NULL;
-        if (total < 8 || dlc < 8) return 0;
+        if (total < 8 || dlc < 8) { LOG1("First Frame auf %08lX ungueltig (Laenge %d, DLC %d)", id, total, dlc); return -1; }
         for (i = 0; i < MAX_REASM; i++) if (g_reasm[i].used && g_reasm[i].id == id) { r = &g_reasm[i]; break; }
         if (!r) for (i = 0; i < MAX_REASM; i++) if (!g_reasm[i].used) { r = &g_reasm[i]; break; }
-        if (!r || total > (int)sizeof(r->buf)) return 0;
-        r->used = TRUE; r->id = id; r->total = total; r->have = 6; r->sn = 1;
+        if (!r || total > (int)sizeof(r->buf)) { LOG1("First Frame auf %08lX nicht annehmbar (Laenge %d)", id, total); return -1; }
+        r->used = TRUE; r->id = id; r->total = total; r->have = 6; r->sn = 1; r->lastTick = GetTickCount();
         memcpy(r->buf, d + 2, 6);
         BYTE fc[3] = { 0x30, 0x00, 0x00 };
         q_push_padded(g_pairs[pi].resp, fc, 3);
@@ -781,10 +848,13 @@ static int on_layer_frame(UNUM32 id, const BYTE *d, int dlc, BYTE **out, int *ou
     if (pci == 2) {
         int i; Reasm *r = NULL;
         for (i = 0; i < MAX_REASM; i++) if (g_reasm[i].used && g_reasm[i].id == id) { r = &g_reasm[i]; break; }
-        if (!r) return 0;
-        if ((d[0] & 0x0F) != (r->sn & 0x0F)) LOG1("CF-Sequenz %u statt %u auf %08lX", d[0] & 0x0F, r->sn & 0x0F, id);
+        if (!r) { LOG1("CF auf %08lX ohne First Frame verworfen", id); return -1; }
+        if ((d[0] & 0x0F) != (r->sn & 0x0F)) {         /* ISO 15765-2: falsche Folgenummer = Empfangsfehler */
+            LOG1("CF-Sequenz %u statt %u auf %08lX, Nachricht verworfen", d[0] & 0x0F, r->sn & 0x0F, id);
+            r->used = FALSE; return -1;
+        }
         int n = r->total - r->have; if (n > dlc - 1) n = dlc - 1;
-        memcpy(r->buf + r->have, d + 1, n); r->have += n; r->sn++;
+        memcpy(r->buf + r->have, d + 1, n); r->have += n; r->sn++; r->lastTick = GetTickCount();
         if (r->have >= r->total) {
             *out = (BYTE *)malloc(r->total); memcpy(*out, r->buf, r->total); *outLen = r->total;
             r->used = FALSE; return 1;
@@ -816,21 +886,34 @@ static int on_layer_frame(UNUM32 id, const BYTE *d, int dlc, BYTE **out, int *ou
 
 long API PassThruWriteMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg, unsigned long *pNumMsgs, unsigned long Timeout)
 {
+    /* Schreiben ist synchron: jedes Frame ist bei der Rueckkehr verarbeitet bzw. an die VCI uebergeben,
+       daher wird Timeout nicht benoetigt. *pNumMsgs = Zahl der angenommenen Frames. */
     (void)Timeout;
     if (ChannelID != 1 || !g_chanOpen) return fail(ERR_INVALID_CHANNEL_ID, "ChannelID ungueltig");
     if (!pMsg || !pNumMsgs) return fail(ERR_NULL_PARAMETER, "NULL");
-    unsigned long i;
-    for (i = 0; i < *pNumMsgs; i++) {
+    unsigned long i, n = *pNumMsgs;
+    for (i = 0; i < n; i++) {
         PASSTHRU_MSG *m = &pMsg[i];
-        if (m->DataSize < 4 || m->DataSize > 12) return fail(ERR_INVALID_MSG, "CAN-Frame-Laenge");
+        if (m->DataSize < 4 || m->DataSize > 12) { *pNumMsgs = i; return fail(ERR_INVALID_MSG, "CAN-Frame-Laenge"); }
         UNUM32 id = ((UNUM32)m->Data[0] << 24) | ((UNUM32)m->Data[1] << 16) | ((UNUM32)m->Data[2] << 8) | m->Data[3];
         int dlc = (int)m->DataSize - 4;
-        BYTE *out = NULL; int outLen = 0, send;
+        BYTE *out = NULL; int outLen = 0, rc;
         EnterCriticalSection(&g_cs);
-        q_push(id, m->Data + 4, dlc, TX_MSG_TYPE);     /* Loopback-Echo */
-        send = dlc > 0 ? on_layer_frame(id, m->Data + 4, dlc, &out, &outLen) : 0;
+        /* Echo vor den lokalen Folgen (z. B. FC an den Layer), damit die Reihenfolge stimmt. Fuer
+           ungueltige oder an die VCI gehende Frames wird es wieder entfernt und erst nach dem Senden gesetzt. */
+        int head = g_rxHead;
+        q_push(id, m->Data + 4, dlc, TX_MSG_TYPE);
+        BOOL echoed = g_rxHead != head;
+        rc = dlc > 0 ? on_layer_frame(id, m->Data + 4, dlc, &out, &outLen) : 0;
+        if (rc != 0 && echoed) g_rxHead = head;
         LeaveCriticalSection(&g_cs);
-        if (send && out) { backend_send(id, out, outLen); free(out); }
+        if (rc < 0) { *pNumMsgs = i; return fail(ERR_INVALID_MSG, "ungueltige ISO-TP-Folge, Nachricht verworfen"); }
+        if (rc == 1) {
+            BOOL ok = out && backend_send(id, out, outLen);
+            free(out);
+            if (!ok) { *pNumMsgs = i; return fail(ERR_FAILED, "Sendeauftrag von der VCI abgelehnt"); }
+            EnterCriticalSection(&g_cs); q_push(id, m->Data + 4, dlc, TX_MSG_TYPE); LeaveCriticalSection(&g_cs);
+        }
     }
     return STATUS_NOERROR;
 }
@@ -841,20 +924,37 @@ long API PassThruStartPeriodicMsg(unsigned long ChannelID, PASSTHRU_MSG *pMsg, u
 long API PassThruStopPeriodicMsg(unsigned long ChannelID, unsigned long MsgID)
 { (void)ChannelID; (void)MsgID; return fail(ERR_NOT_SUPPORTED, "periodische Botschaften nicht unterstuetzt"); }
 
-static unsigned long g_nextFilter = 1;
 long API PassThruStartMsgFilter(unsigned long ChannelID, unsigned long FilterType, PASSTHRU_MSG *pMask,
                                 PASSTHRU_MSG *pPattern, PASSTHRU_MSG *pFlowControl, unsigned long *pFilterID)
 {
-    (void)pFlowControl; (void)pMask; (void)pPattern;
+    (void)pFlowControl;
     if (ChannelID != 1 || !g_chanOpen) return fail(ERR_INVALID_CHANNEL_ID, "ChannelID ungueltig");
-    if (!pFilterID) return fail(ERR_NULL_PARAMETER, "FilterID NULL");
-    LOG2("StartMsgFilter Typ %lu (gespeichert, Software-Filterung macht der Layer)", FilterType);
-    *pFilterID = g_nextFilter++;
+    if (!pFilterID || !pMask || !pPattern) return fail(ERR_NULL_PARAMETER, "FilterID/Maske/Muster NULL");
+    if (FilterType != PASS_FILTER && FilterType != BLOCK_FILTER) return fail(ERR_NOT_SUPPORTED, "nur Pass- und Block-Filter (CAN)");
+    if (pMask->DataSize != pPattern->DataSize || pMask->DataSize > 12) return fail(ERR_INVALID_MSG, "Filterlaenge ungueltig");
+    int i; unsigned long id = 0;
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < MAX_FILTERS; i++) if (!g_filters[i].used) {
+        MsgFilter *f = &g_filters[i];
+        f->used = TRUE; f->type = FilterType; f->len = pMask->DataSize;
+        memcpy(f->mask, pMask->Data, f->len); memcpy(f->pat, pPattern->Data, f->len);
+        id = (unsigned long)i + 1; break;
+    }
+    LeaveCriticalSection(&g_cs);
+    if (!id) return fail(ERR_EXCEEDED_LIMIT, "zu viele Filter");
+    if (g_logLevel >= 2) { char hm[40], hp[40]; hexs(hm, pMask->Data, (int)pMask->DataSize); hexs(hp, pPattern->Data, (int)pPattern->DataSize);
+        LOG2("StartMsgFilter %lu Typ %lu Maske %s Muster %s", id, FilterType, hm, hp); }
+    *pFilterID = id;
     return STATUS_NOERROR;
 }
 
 long API PassThruStopMsgFilter(unsigned long ChannelID, unsigned long FilterID)
-{ (void)ChannelID; (void)FilterID; return STATUS_NOERROR; }
+{
+    if (ChannelID != 1 || !g_chanOpen) return fail(ERR_INVALID_CHANNEL_ID, "ChannelID ungueltig");
+    if (FilterID < 1 || FilterID > MAX_FILTERS || !g_filters[FilterID - 1].used) return fail(ERR_INVALID_FILTER_ID, "FilterID ungueltig");
+    EnterCriticalSection(&g_cs); g_filters[FilterID - 1].used = FALSE; LeaveCriticalSection(&g_cs);
+    return STATUS_NOERROR;
+}
 
 long API PassThruSetProgrammingVoltage(unsigned long DeviceID, unsigned long PinNumber, unsigned long Voltage)
 { (void)DeviceID; (void)PinNumber; (void)Voltage; return fail(ERR_NOT_SUPPORTED, "Programmierspannung nicht unterstuetzt"); }
@@ -874,8 +974,6 @@ long API PassThruGetLastError(char *pErrorDescription)
     strncpy(pErrorDescription, g_lastErr, 79); pErrorDescription[79] = 0;
     return STATUS_NOERROR;
 }
-
-static unsigned long g_cfg[0x40];
 
 long API PassThruIoctl(unsigned long HandleID, unsigned long IoctlID, void *pInput, void *pOutput)
 {
@@ -915,26 +1013,42 @@ long API PassThruIoctl(unsigned long HandleID, unsigned long IoctlID, void *pInp
         EnterCriticalSection(&g_pcs);
         UNUM32 vid = obj_id(PDU_OBJT_IO_CTRL, "PDU_IOCTL_READ_VBATT");
         rc = vid == PDU_ID_UNDEF ? 1 : pIoCtl(g_hMod, PDU_HANDLE_UNDEF, vid, NULL, &o);
-        if (!rc && o && o->pData) mv = *(UNUM32 *)o->pData;
+        BOOL vOk = !rc && o && o->pData;
+        if (vOk) mv = *(UNUM32 *)o->pData;
         if (o) { pDestroyItem(o); o = NULL; }
+        if (!vOk) { LeaveCriticalSection(&g_pcs); return fail(ERR_FAILED, "VBATT nicht lesbar"); }   /* Fehler != gemessene 0 mV */
         if (pin != 16) {      /* Zuendung ueber die echte Ignition-Sense-Messung der VCI */
             UNUM32 iid = obj_id(PDU_OBJT_IO_CTRL, "PDU_IOCTL_READ_IGNITION_SENSE_STATE");
             PDU_DATA_ITEM in = { PDU_IT_IO_UNUM32, &pin };
             rc = iid == PDU_ID_UNDEF ? 1 : pIoCtl(g_hMod, PDU_HANDLE_UNDEF, iid, &in, &o);
-            if (!rc && o && o->pData) st = *(UNUM32 *)o->pData;
+            BOOL iOk = !rc && o && o->pData;
+            if (iOk) st = *(UNUM32 *)o->pData;
             if (o) pDestroyItem(o);
             LOG2("READ_J1962PIN_VOLTAGE Pin %lu: Ignition-Sense rc=0x%lX Zustand %lu, VBATT %lu mV", pin, rc, st, mv);
-            if (rc) { LeaveCriticalSection(&g_pcs); return fail(ERR_FAILED, "Ignition-Sense nicht lesbar"); }
-            mv = st ? mv : 0;
+            if (!iOk) { LeaveCriticalSection(&g_pcs); return fail(ERR_FAILED, "Ignition-Sense nicht lesbar"); }
+            mv = st ? mv : 0;   /* abgeleiteter Wert: VBATT bei Zuendung ein, sonst 0 */
         }
         LeaveCriticalSection(&g_pcs);
         *(unsigned long *)pOutput = mv;
         return STATUS_NOERROR; }
-    case IOCTL_CLEAR_TX_BUFFER: case IOCTL_CLEAR_PERIODIC_MSGS: case IOCTL_CLEAR_MSG_FILTERS:
+    case IOCTL_CLEAR_TX_BUFFER:      /* offene Zusammensetzungen (Layer -> ECU) verwerfen */
+        EnterCriticalSection(&g_cs); memset(g_reasm, 0, sizeof(g_reasm)); LeaveCriticalSection(&g_cs);
         return STATUS_NOERROR;
-    case IOCTL_CLEAR_RX_BUFFER:
-        EnterCriticalSection(&g_cs); g_rxHead = g_rxTail = 0; ResetEvent(g_rxEvt); LeaveCriticalSection(&g_cs);
+    case IOCTL_CLEAR_PERIODIC_MSGS:
         return STATUS_NOERROR;
+    case IOCTL_CLEAR_MSG_FILTERS:
+        EnterCriticalSection(&g_cs); memset(g_filters, 0, sizeof(g_filters)); LeaveCriticalSection(&g_cs);
+        return STATUS_NOERROR;
+    case IOCTL_CLEAR_RX_BUFFER: {    /* Empfangspuffer und laufende Zerlegungen (ECU -> Layer) verwerfen */
+        int i;
+        EnterCriticalSection(&g_cs);
+        g_rxHead = g_rxTail = 0; ResetEvent(g_rxEvt);
+        for (i = 0; i < MAX_SEG; i++) if (g_seg[i].used) free(g_seg[i].data);
+        memset(g_seg, 0, sizeof(g_seg));
+        while (g_pendHead) { Pend *p = g_pendHead->next; free(g_pendHead); g_pendHead = p; }
+        g_pendTail = NULL;
+        LeaveCriticalSection(&g_cs);
+        return STATUS_NOERROR; }
     default:
         LOG2("Ioctl 0x%lX nicht unterstuetzt", IoctlID);
         return fail(ERR_INVALID_IOCTL_ID, "Ioctl nicht unterstuetzt");
@@ -949,8 +1063,10 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         g_rxEvt = CreateEventA(NULL, TRUE, FALSE, NULL);
         QueryPerformanceFrequency(&g_qpf); QueryPerformanceCounter(&g_qp0);
         load_config((HMODULE)inst);
-    } else if (reason == DLL_PROCESS_DETACH && reserved == NULL) {
-        if (g_open) PassThruClose(1);
     }
+    /* DLL_PROCESS_DETACH: bewusst keine Aufraeumarbeit. Unter der Loader-Sperre darf weder auf Threads
+       gewartet noch die D-PDU API beendet werden. Solange der Empfangsthread laeuft, haelt er selbst eine
+       Referenz auf die DLL; ohne PassThruClose bleibt die DLL daher geladen, statt unter laufenden
+       Threads entladen zu werden. */
     return TRUE;
 }

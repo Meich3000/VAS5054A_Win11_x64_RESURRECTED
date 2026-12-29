@@ -2,8 +2,16 @@
  * j2534_smoke_test.c - J2534-04.04-Smoketest gegen eine PassThru-DLL (32 Bit, stdcall).
  * Ablauf: PassThruOpen(NULL) -> ReadVersion -> READ_VBATT -> Connect(CAN, 500k) ->
  *         SET_CONFIG [DATA_RATE, LOOPBACK] -> Disconnect -> Close.
- * Sendet KEINE CAN-Botschaft.
- * Aufruf: j2534_smoke_test.exe [Pfad\PassThru.dll]
+ * Sendet KEINE CAN-Botschaft (ausser mit zweitem Argument: Sende-/Echotest 22 F1 87 an 0x710).
+ * Aufruf: j2534_smoke_test.exe [Pfad\PassThru.dll] [send]
+ *
+ * Exitcode: 0 nur, wenn alle Pflichtschritte ok sind:
+ *   PassThruOpen, PassThruReadVersion, PassThruConnect(CAN, 0x800, 500k),
+ *   PassThruDisconnect (wenn verbunden), PassThruClose.
+ * Sonst 1 (auch bei LoadLibrary-Fehler oder fehlenden Exporten).
+ * Informativ, zaehlen nicht: READ_VBATT, SET_CONFIG, Sende-/Echotest und die
+ * Varianten-Connects (CAN 0x000/0x100, ISO15765 0x000/0x800), die nur laufen,
+ * wenn Connect CAN 0x800 scheitert.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -45,37 +53,39 @@ int main(int argc, char **argv)
 
     DWORD t0 = GetTickCount();
     unsigned long dev = 0, ch = 0, mv = 0;
+    int fail = 0;                 /* 1 = mindestens ein Pflichtschritt gescheitert */
     long rc = Open(NULL, &dev);
     show("PassThruOpen(NULL)", rc, t0);
-    if (rc) return 2;
+    if (rc) { printf("Ergebnis: FEHLER (Pflichtschritt PassThruOpen)\n"); return 1; }
     printf("   DeviceID=%lu\n", dev);
 
     char fw[80] = "", dllv[80] = "", api[80] = "";
     rc = ReadVersion(dev, fw, dllv, api);
     show("PassThruReadVersion", rc, t0);
     if (!rc) printf("   FW='%s' DLL='%s' API='%s'\n", fw, dllv, api);
+    else fail = 1;
 
     rc = Ioctl(dev, 0x03 /* READ_VBATT */, NULL, &mv);
     show("Ioctl READ_VBATT", rc, t0);
     if (!rc) printf("   VBATT=%lu mV\n", mv);
 
+    /* Pflicht: Connect CAN 0x800. Nur wenn das scheitert, laufen die Varianten (informativ). */
     static const struct { unsigned long proto, flags; const char *name; } var[] = {
-        { 5, 0x800, "Connect CAN 0x800" }, { 5, 0x000, "Connect CAN 0x000" },
-        { 5, 0x100, "Connect CAN 0x100" }, { 6, 0x000, "Connect ISO15765 0x000" },
-        { 6, 0x800, "Connect ISO15765 0x800" },
+        { 5, 0x000, "Connect CAN 0x000 (info)" }, { 5, 0x100, "Connect CAN 0x100 (info)" },
+        { 6, 0x000, "Connect ISO15765 0x000 (info)" }, { 6, 0x800, "Connect ISO15765 0x800 (info)" },
     };
-    int v;
-    rc = -1;
-    for (v = 0; v < 5; v++) {
-        long r = Connect(dev, var[v].proto, var[v].flags, 500000, &ch);
-        show(var[v].name, r, t0);
-        if (!r) {
-            if (rc) rc = 0;
-            if (v > 0) { Disconnect(ch); continue; }
-            break;
+    rc = Connect(dev, 5, 0x800, 500000, &ch);
+    show("Connect CAN 0x800", rc, t0);
+    if (rc) {
+        int v;
+        fail = 1;
+        for (v = 0; v < 4; v++) {
+            unsigned long chv = 0;
+            long r = Connect(dev, var[v].proto, var[v].flags, 500000, &chv);
+            show(var[v].name, r, t0);
+            if (!r) show("Disconnect (info)", Disconnect(chv), t0);
         }
-    }
-    if (!rc && v == 0) {
+    } else {
         printf("   ChannelID=%lu\n", ch);
         SCONFIG c[2] = { { 0x01 /* DATA_RATE */, 500000 }, { 0x03 /* LOOPBACK */, 1 } };
         SCONFIG_LIST l = { 2, c };
@@ -98,8 +108,13 @@ int main(int argc, char **argv)
                 printf("\n");
             }
         }
-        show("PassThruDisconnect", Disconnect(ch), t0);
+        rc = Disconnect(ch);
+        show("PassThruDisconnect", rc, t0);
+        if (rc) fail = 1;
     }
-    show("PassThruClose", Close(dev), t0);
-    return 0;
+    rc = Close(dev);
+    show("PassThruClose", rc, t0);
+    if (rc) fail = 1;
+    printf("Ergebnis: %s\n", fail ? "FEHLER (mindestens ein Pflichtschritt gescheitert)" : "OK");
+    return fail;
 }
