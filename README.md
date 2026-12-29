@@ -17,7 +17,9 @@ Der VAS5054A unter Windows 11 x64 – mit eingeschalteter Speicherintegrität, �
 
 <a id="zweck"></a>
 ## 1. Zweck
-Der VAS5054A wurde vor Jahren abgekündigt. Mit ihm endete die Unterstützung durch die Diagnosesoftware des Volkswagen-Konzerns, z. B. ODIS. Für viele funktionsfähige Geräte gibt es seitdem keinen offiziellen Weg mehr auf aktuelle Windows-Systeme.
+Der VAS5054A wurde vor Jahren abgekündigt. Mit ihm endete die Unterstützung durch die Diagnosesoftware des Volkswagen-Konzerns, z. B. ODIS. Für viele funktionsfähige Geräte gibt es seitdem keinen offiziellen Weg mehr auf aktuelle Windows-Systeme. 
+
+„Im Sinne des **Right to Repair** erweckt dieses Projekt den VAS5054A zu neuem Leben – denn wer repariert, sollte selbst entscheiden können, mit welchen Werkzeugen und wie lange er arbeitet, unabhängig von der Obsoleszenzpolitik des Herstellers.“
 
 Dazu kommt ein technisches Hindernis: Der originale Softing-Kerneltreiber `edicusb7x64.sys` ist nicht mit der Speicherintegrität (HVCI) kompatibel. Windows 11 lädt ihn deshalb auf Systemen, auf denen die Speicherintegrität eingeschaltet ist – auf aktuellen Rechnern der Standard –, nicht mehr.
 
