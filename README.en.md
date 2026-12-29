@@ -27,7 +27,7 @@ This project brings the VAS5054A back the clean way:
 
 - **No security feature is disabled.** Memory Integrity and Secure Boot stay on.
 - **Only signed system components.** The VCI runs on Windows' own, Microsoft-signed WinUSB driver.
-- **No changes to the diagnostic software.** ODIS, DiagRA D and the VW D-PDU API remain untouched.
+- **No changes to the diagnostic software.** ODIS, DiagRA-D and the VW D-PDU API remain untouched.
 - **Open, traceable code** under GPL-3.0, built reproducibly.
 
 [↑ Contents](#contents)
@@ -39,7 +39,7 @@ VAS5054A ── USB ── WinUSB driver (Windows, signed by Microsoft)
          └─ edicusb.dll ............ this project: replaces Softing's driver interface
          └─ Softing D-PDU API 1.20.042 (manufacturer's original setup)
          └─ vas5054a_j2534.dll ..... this project: SAE J2534 interface
-         └─ diagnostic software (ODIS, DiagRA D, …) via the standard J2534 registration
+         └─ diagnostic software (ODIS, DiagRA-D, …) via the standard J2534 registration
 ```
 
 | Path | Content |
