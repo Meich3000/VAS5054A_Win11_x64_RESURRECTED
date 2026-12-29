@@ -1,0 +1,21 @@
+LIBRARY edicusb.dll
+EXPORTS
+    ClearAppData        @1
+    CloseEDIC           @2
+    ControlCommand      @3
+    ControlCommandGen   @4
+    GetAppData          @5
+    GetNumEDICusb       @6
+    GetStatus           @7
+    GetUsbEDICs         @8
+    Init                @9
+    OpenEDIC            @10
+    OpenEDIChw          @11
+    ReadData            @12
+    SetAppData          @13
+    StartCommGen        @14
+    StartCommunication  @15
+    StopCommunication   @16
+    SuspendDevice       @17
+    WakeupDevice        @18
+    WriteData           @19

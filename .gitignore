@@ -1,0 +1,7 @@
+build/
+out/
+*.log
+*.reg
+*.bak
+original_*
+*.zip
