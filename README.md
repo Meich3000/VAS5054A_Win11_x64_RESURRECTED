@@ -27,7 +27,7 @@ Dieses Projekt bringt den VAS5054A auf einem sauberen Weg zurück:
 
 - **Keine Sicherheitsfunktion wird abgeschaltet.** Speicherintegrität und Secure Boot bleiben an.
 - **Nur signierte Systembausteine.** Die VCI läuft über den Windows-eigenen, von Microsoft signierten WinUSB-Treiber.
-- **Keine Änderung an der Diagnosesoftware.** ODIS, DiagRA D und die VW D-PDU API bleiben unverändert.
+- **Keine Änderung an der Diagnosesoftware.** ODIS, DiagRA-D und die VW D-PDU API bleiben unverändert.
 - **Offener, nachvollziehbarer Code** unter GPL-3.0, reproduzierbar gebaut.
 
 [↑ Inhalt](#inhalt)
@@ -39,7 +39,7 @@ VAS5054A ── USB ── WinUSB-Treiber (Windows, von Microsoft signiert)
          └─ edicusb.dll ............ dieses Projekt: ersetzt Softings Treiberanbindung
          └─ Softing D-PDU API 1.20.042 (Original-Setup des Herstellers)
          └─ vas5054a_j2534.dll ..... dieses Projekt: SAE-J2534-Schnittstelle
-         └─ Diagnosesoftware (ODIS, DiagRA D, …) über die Standard-J2534-Registrierung
+         └─ Diagnosesoftware (ODIS, DiagRA-D, …) über die Standard-J2534-Registrierung
 ```
 
 | Pfad | Inhalt |
@@ -59,7 +59,7 @@ VAS5054A ── USB ── WinUSB-Treiber (Windows, von Microsoft signiert)
 - Windows 11 x64. Speicherintegrität und Secure Boot dürfen eingeschaltet bleiben.
 - VAS5054A, angeschlossen per USB.
 - **Softing D-PDU API 1.20.042** aus dem Original-Setup des Herstellers (digital signiert von Softing). Sie ist nicht Bestandteil dieses Projekts.
-- Diagnosesoftware mit J2534-Anbindung. Getestet mit **ODIS-Service 28.0.0** und **DiagRA D 26.12**.
+- Diagnosesoftware mit J2534-Anbindung. Getestet mit **ODIS-Service 28.0.0**, **DiagRA-D 26.12** und vielen weiteren ;o).
 
 Weitere Treiber oder Werkzeuge sind nicht nötig. Die Bindung an WinUSB übernimmt der Installer.
 
