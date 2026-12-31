@@ -19,6 +19,8 @@ The VAS5054A on Windows 11 x64 – with Memory Integrity enabled, on Windows' ow
 ## 1. Purpose
 The VAS5054A was discontinued years ago, and with it support in the Volkswagen Group's diagnostic software such as ODIS ended. Since then there has been no official way to run many perfectly working units on current Windows systems.
 
+“In the spirit of the **Right to Repair**, this project brings the VAS5054A back to life – because those who repair should be free to choose which tools they use and for how long, regardless of the manufacturer’s obsolescence policy.”
+
 There is also a technical obstacle: the original Softing kernel driver `edicusb7x64.sys` is not compatible with Memory Integrity (HVCI). Windows 11 therefore refuses to load it on systems with Memory Integrity enabled – the default on current machines.
 
 Numerous makeshift solutions have circulated since: packages of unclear origin that dig deep into the system, disable security features or overwrite other vendors' configuration. That is not acceptable in a workshop.
@@ -27,7 +29,7 @@ This project brings the VAS5054A back the clean way:
 
 - **No security feature is disabled.** Memory Integrity and Secure Boot stay on.
 - **Only signed system components.** The VCI runs on Windows' own, Microsoft-signed WinUSB driver.
-- **No changes to the diagnostic software.** ODIS, DiagRA D and the VW D-PDU API remain untouched.
+- **No changes to the diagnostic software.** ODIS, DiagRA-D and the VW D-PDU API remain untouched.
 - **Open, traceable code** under GPL-3.0, built reproducibly.
 
 [↑ Contents](#contents)
@@ -39,7 +41,7 @@ VAS5054A ── USB ── WinUSB driver (Windows, signed by Microsoft)
          └─ edicusb.dll ............ this project: replaces Softing's driver interface
          └─ Softing D-PDU API 1.20.042 (manufacturer's original setup)
          └─ vas5054a_j2534.dll ..... this project: SAE J2534 interface
-         └─ diagnostic software (ODIS, DiagRA D, …) via the standard J2534 registration
+         └─ diagnostic software (ODIS, DiagRA-D, …) via the standard J2534 registration
 ```
 
 | Path | Content |
