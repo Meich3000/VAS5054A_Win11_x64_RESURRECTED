@@ -113,7 +113,7 @@ If diagnostic software is still running during installation or uninstallation, t
 - **Flash programming successful.** Reference: gateway in 4:07 min
 - installation, uninstallation (all originals restored) and reinstallation
 
-**Version 1.0.2** is a pre-release: checked without a device, the test with VCI and diagnostic software is still pending.
+**Version 1.0.2** is a pre-release: tested on the bench (update, uninstallation, reinstallation, diagnostic entry, gateway flash in 4:20 min), the test on a vehicle is still pending.
 
 **Limitations**
 - UDS on CAN, 500 kbit/s (ISO 15765). No TP 2.0/KWP 2000, no K-Line, no DoIP.

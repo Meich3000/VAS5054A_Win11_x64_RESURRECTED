@@ -24,7 +24,7 @@ $common = @('-O2', '-Wall', '-Wextra', '-Wno-unused-parameter', '-static', '-s',
 function Invoke-Cc($cc, [string[]]$a) { & $cc @common @a; if ($LASTEXITCODE) { throw "Bau fehlgeschlagen: $($a -join ' ')" } }
 Invoke-Cc $cc32 @('-shared', '-o', "$stage\edicusb.dll", "$root\src\edicusb_winusb.c", "$root\src\edicusb_winusb.def", '-lwinusb', '-lsetupapi', '-ladvapi32')
 Invoke-Cc $cc32 @('-shared', '-o', "$stage\vas5054a_j2534.dll", "$root\j2534\src\vas5054a_j2534.c", "$root\j2534\src\vas5054a_j2534.def")
-Invoke-Cc $cc64 @('-o', "$stage\vas5054a_winusb_bind.exe", "$root\installer\vas5054a_winusb_bind.c", '-lsetupapi', '-lcfgmgr32')
+Invoke-Cc $cc64 @('-o', "$stage\vas5054a_winusb_bind.exe", "$root\installer\vas5054a_winusb_bind.c", '-lsetupapi', '-lcfgmgr32', '-lnewdev')
 
 Copy-Item "$root\j2534\vas5054a_j2534_pairs.ini", "$root\installer\vas5054a_setup.ps1", "$root\LICENSE", "$root\README.md", "$root\README.en.md" $stage
 

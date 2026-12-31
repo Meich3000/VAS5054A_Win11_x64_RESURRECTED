@@ -113,7 +113,7 @@ Läuft beim Installieren oder Deinstallieren noch Diagnosesoftware, bricht das S
 - **Flashprogrammierung erfolgreich.** Referenz: Gateway in 4:07 min
 - Installation, Deinstallation (alle Originale zurück) und Neuinstallation
 
-**Version 1.0.2** ist ein Vorab-Release: ohne Gerät geprüft, der Test mit VCI und Diagnosesoftware steht noch aus.
+**Version 1.0.2** ist ein Vorab-Release: am Prüfstand geprüft (Update, Deinstallation, Neuinstallation, Diagnoseeinstieg, Gateway-Flash in 4:20 min), der Test am Fahrzeug steht noch aus.
 
 **Grenzen**
 - UDS auf CAN, 500 kbit/s (ISO 15765). Kein TP 2.0/KWP 2000, keine K-Line, kein DoIP.

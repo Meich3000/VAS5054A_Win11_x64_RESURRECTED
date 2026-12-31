@@ -40,7 +40,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <setupapi.h>
-
+#include <newdev.h>
 #include <cfgmgr32.h>
 #include <stdio.h>
 #include <string.h>
@@ -150,17 +150,16 @@ static int do_bind(HDEVINFO hdi, SP_DEVINFO_DATA *dd)
     if (!SetupDiSetDeviceInstallParamsA(hdi, dd, &ip)) { err("SetDeviceInstallParams"); return 1; }
     if (!SetupDiBuildDriverInfoList(hdi, dd, SPDIT_CLASSDRIVER)) { err("BuildDriverInfoList"); return 1; }
 
-    SP_DRVINFO_DATA_A di; di.cbSize = sizeof(di);
+    /* Unicode-Strukturen: DiInstallDevice lehnt SP_DRVINFO_DATA_A mit Fehler 87 ab */
+    SP_DRVINFO_DATA_W di; di.cbSize = sizeof(di);
     DWORD i; BOOL found = FALSE;
-    for (i = 0; SetupDiEnumDriverInfoA(hdi, dd, SPDIT_CLASSDRIVER, i, &di); i++) {
-        char buf[2048]; SP_DRVINFO_DETAIL_DATA_A *det = (SP_DRVINFO_DETAIL_DATA_A *)buf;
-        det->cbSize = sizeof(SP_DRVINFO_DETAIL_DATA_A);
-        if (!SetupDiGetDriverInfoDetailA(hdi, dd, &di, det, sizeof(buf), NULL)) continue;
-        printf("  Kandidat: %s [%s] %s\n", di.Description, det->HardwareID, det->InfFileName);
-        if (_stricmp(det->HardwareID, "USB\\MS_COMP_WINUSB") == 0) { found = TRUE; break; }
+    for (i = 0; SetupDiEnumDriverInfoW(hdi, dd, SPDIT_CLASSDRIVER, i, &di); i++) {
+        union { SP_DRVINFO_DETAIL_DATA_W d; BYTE raw[4096]; } det;
+        det.d.cbSize = sizeof(SP_DRVINFO_DETAIL_DATA_W);
+        if (!SetupDiGetDriverInfoDetailW(hdi, dd, &di, &det.d, sizeof(det), NULL)) continue;
+        if (_wcsicmp(det.d.HardwareID, L"USB\\MS_COMP_WINUSB") == 0) { found = TRUE; break; }
     }
     if (!found) { printf("FEHLER: Modell USB\\MS_COMP_WINUSB in winusb.inf nicht gefunden\n"); return 1; }
-    if (!SetupDiSetSelectedDriverA(hdi, dd, &di)) { err("SetSelectedDriver"); return 1; }
 
     /* Interface-GUID VOR der Treiberzuweisung eintragen: WinUSB liest sie beim Start des Geraets,
        und die Zuweisung startet das Geraet selbst neu (danach ist die alte Instanz-Referenz ungueltig). */
@@ -171,11 +170,11 @@ static int do_bind(HDEVINFO hdi, SP_DEVINFO_DATA *dd)
     RegCloseKey(k);
     if (rc != ERROR_SUCCESS) { SetLastError(rc); err("DeviceInterfaceGUIDs schreiben"); return 1; }
 
-    /* ausgewaehlten Treiber installieren (Klasseninstaller, wie "Treiber manuell auswaehlen" im Geraete-Manager) */
+    /* Treiber installieren. DiInstallDevice erledigt die ganze Installation, auch bei einem Geraet, das noch nie
+       einen Treiber hatte (keine Geraeteklasse, kein Treiberschluessel). DIF_INSTALLDEVICE allein scheitert dort
+       mit 0xE0000204 (ERROR_KEY_DOES_NOT_EXIST). */
     BOOL reboot = FALSE;
-    if (!SetupDiCallClassInstaller(DIF_INSTALLDEVICE, hdi, dd)) { err("DIF_INSTALLDEVICE"); return 1; }
-    { SP_DEVINSTALL_PARAMS_A ip1; ip1.cbSize = sizeof(ip1);
-      if (SetupDiGetDeviceInstallParamsA(hdi, dd, &ip1) && (ip1.Flags & (DI_NEEDREBOOT | DI_NEEDRESTART))) reboot = TRUE; }
+    if (!DiInstallDevice(NULL, hdi, dd, (void *)&di, 0, &reboot)) { err("DiInstallDevice"); return 1; }
     printf("winusb.inf zugewiesen%s\n", reboot ? " (Neustart noetig)" : "");
     return reboot ? 3 : 0;
 }
