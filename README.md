@@ -4,6 +4,22 @@
 
 Der VAS5054A unter Windows 11 x64 – mit eingeschalteter Speicherintegrität, über den Windows-eigenen WinUSB-Treiber und ohne Änderungen an der Diagnosesoftware.
 
+<table>
+<tr>
+<td width="55%"><img src="images/vas5054a.webp" alt="VAS5054A"></td>
+<td>
+<h3>Gateway-Flash</h3>
+<h1>4:20 min</h1>
+<p>Andere Interfaces brauchen dafür bis zu <b>17 min</b>.</p>
+<ul>
+<li>Gateway 3Q0907530AA, Software 5366</li>
+<li>Version 1.0.2, ODIS, Prüfstand</li>
+<li>zwei Durchläufe, beide 4:20 min</li>
+</ul>
+</td>
+</tr>
+</table>
+
 <a id="inhalt"></a>
 ## Inhalt
 1. [Zweck](#zweck)
@@ -113,7 +129,7 @@ Läuft beim Installieren oder Deinstallieren noch Diagnosesoftware, bricht das S
 - **Flashprogrammierung erfolgreich.** Referenz: Gateway in 4:07 min
 - Installation, Deinstallation (alle Originale zurück) und Neuinstallation
 
-**Version 1.0.2** ist ein Vorab-Release: am Prüfstand geprüft (Update, Deinstallation, Neuinstallation, Diagnoseeinstieg, Gateway-Flash in 4:20 min), der Test am Fahrzeug steht noch aus.
+**Version 1.0.2** ist am Prüfstand geprüft: Update, Deinstallation, Neuinstallation, Diagnoseeinstieg, zwei Gateway-Flashs in je 4:20 min. Der Test am Fahrzeug steht noch aus.
 
 **Grenzen**
 - UDS auf CAN, 500 kbit/s (ISO 15765). Kein TP 2.0/KWP 2000, keine K-Line, kein DoIP.
