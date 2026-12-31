@@ -28,7 +28,7 @@ Im Umlauf sind seitdem zahlreiche Bastellösungen: Pakete unklarer Herkunft, die
 Dieses Projekt bringt den VAS5054A auf einem sauberen Weg zurück:
 
 - **Keine Sicherheitsfunktion wird abgeschaltet.** Speicherintegrität und Secure Boot bleiben an.
-- **Nur signierte Systembausteine.** Die VCI läuft über den Windows-eigenen, von Microsoft signierten WinUSB-Treiber.
+- **Kein fremder Kerneltreiber.** Die VCI läuft über den Windows-eigenen, von Microsoft signierten WinUSB-Treiber.
 - **Keine Änderung an der Diagnosesoftware.** ODIS, DiagRA-D und die VW D-PDU API bleiben unverändert.
 - **Offener, nachvollziehbarer Code** unter GPL-3.0, reproduzierbar gebaut.
 
@@ -81,17 +81,21 @@ Weitere Treiber oder Werkzeuge sind nicht nötig. Die Bindung an WinUSB übernim
 
 War der VAS5054A beim Installieren nicht angeschlossen: anstecken und im Startmenü **„VAS5054A verbinden“** ausführen.
 
+**Aktualisieren:** Diagnosesoftware schließen und das neue Setup ausführen, ohne vorher zu deinstallieren. Die Sicherungen der Originale bleiben erhalten. Die bisherige `vas5054a_j2534_pairs.ini` liegt danach als `vas5054a_j2534_pairs.ini.alt` im Programmordner; eigene Einträge daraus bei Bedarf übernehmen.
+
 **Was der Installer ändert**
 
 | Änderung | Rückbau bei Deinstallation |
 |---|---|
 | `C:\Windows\SysWOW64\edicusb.dll` wird durch den WinUSB-Ersatz ersetzt | Original wird aus der Sicherung zurückgespielt |
-| Softing `vecomfw.ini`: `[VAS5054] DebugNoLoad=3` – verhindert, dass die D-PDU API die Firmware der VCI überschreibt | Original wird zurückgespielt |
+| Softing `vecomfw.ini`: `[VAS5054] DebugNoLoad=3` – verhindert, dass die D-PDU API die Firmware der VCI überschreibt | ursprünglicher Wert wird wieder eingetragen, andere Einträge bleiben |
 | Programmordner `C:\Program Files (x86)\VAS5054A_J2534` | wird gelöscht |
-| J2534-Eintrag `HKLM\SOFTWARE\WOW6432Node\PassThruSupport.04.04\VAS5054A` | wird gelöscht |
+| J2534-Eintrag `HKLM\SOFTWARE\WOW6432Node\PassThruSupport.04.04\VAS5054A` | wird gelöscht, ein vorher vorhandener fremder Eintrag wiederhergestellt |
 | VCI wird an den Windows-WinUSB-Treiber gebunden | Bindung wird entfernt |
 
-Sicherungen liegen in `%ProgramData%\VAS5054A_J2534\backup`.
+Sicherungen liegen in `%ProgramData%\VAS5054A_J2534\backup`. Schreiben dürfen dort nur Administratoren.
+
+Läuft beim Installieren oder Deinstallieren noch Diagnosesoftware, bricht das Setup ab und lässt die vorhandene Einrichtung bestehen. Diagnosesoftware schließen und wiederholen.
 
 **Deinstallieren:** Windows-Einstellungen → Apps → „VAS5054A für Windows 11 (WinUSB + J2534)“ → Deinstallieren.
 
@@ -103,15 +107,18 @@ Sicherungen liegen in `%ProgramData%\VAS5054A_J2534\backup`.
 
 <a id="stand"></a>
 ## 5. Stand und Grenzen
-**Getestet** am Prüfstand und am Fahrzeug (PKW):
+**Getestet mit Version 1.0.0** am Prüfstand und am Fahrzeug (PKW):
 - Diagnoseeinstieg, Identifikation, automatische Verbauliste, Codierung lesen
 - physikalische und funktionale Adressierung, mehrteilige Antworten
 - **Flashprogrammierung erfolgreich.** Referenz: Gateway in 4:07 min
 - Installation, Deinstallation (alle Originale zurück) und Neuinstallation
 
+**Version 1.0.2** ist ein Vorab-Release: ohne Gerät geprüft, der Test mit VCI und Diagnosesoftware steht noch aus.
+
 **Grenzen**
 - UDS auf CAN, 500 kbit/s (ISO 15765). Kein TP 2.0/KWP 2000, keine K-Line, kein DoIP.
 - Auf funktionale Anfragen kommen nur Antworten von Steuergeräten an, die gerade angesprochen sind (bis zu 16 gleichzeitig).
+- Gesendet wird nur auf CAN-IDs, die in `vas5054a_j2534_pairs.ini` stehen. Andere IDs vermerkt das Protokoll einmalig.
 - Die Setup-Datei ist nicht signiert. Windows SmartScreen zeigt deshalb beim ersten Start einen Hinweis.
 - Nutzung auf eigene Verantwortung. Vor dem Flashen gelten die Vorgaben des Fahrzeugherstellers, z. B. stabile Bordnetzspannung.
 
@@ -148,7 +155,7 @@ Das Projekt ist eigenständig entwickelt. Grundlage sind das signierte Original-
 **Bauen**
 ```powershell
 $env:LLVM_MINGW = 'C:\Pfad\zu\llvm-mingw-20261215-ucrt-x86_64'
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.0.0
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.0.2
 ```
 Inno Setup wird unter `%LOCALAPPDATA%\Programs\Inno Setup 6` erwartet. Einen anderen Ort gibt man mit `-Iscc <Pfad zu ISCC.exe>` an.
 

@@ -17,6 +17,8 @@
  *       bindet ALLE aktuell angeschlossenen VAS5054A an winusb.inf (GUID eintragen, Treiber zuweisen,
  *       Schnittstelle pruefen). Fuer jede gebundene Instanz erscheint auf stdout genau eine Zeile
  *           BOUND <InstanzId>
+ *       und zwar direkt nach der Treiberzuweisung, auch wenn die Schnittstelle danach fehlt (Rueckgabe dann 1).
+ *       Eine bereits richtig gebundene Instanz wird nicht neu gebunden, nur gemeldet.
  *       (InstanzId wie von SetupDiGetDeviceInstanceIdA geliefert, z. B. USB\VID_077E&PID_0220\<Seriennr.>).
  *       BOUND wird auch ausgegeben, wenn die Zuweisung erst nach einem Windows-Neustart wirksam wird.
  *       Scheitert ein Geraet, werden die uebrigen trotzdem gebunden.
@@ -178,12 +180,14 @@ static int do_bind(HDEVINFO hdi, SP_DEVINFO_DATA *dd)
     return reboot ? 3 : 0;
 }
 
-/* Pruefen, ob WinUSB die Schnittstelle mit der Projekt-GUID registriert hat (bis zu 10 s warten) */
-static BOOL iface_present(const char *inst)
+/* Pruefen, ob WinUSB die Schnittstelle mit der Projekt-GUID registriert hat (tries Versuche im Abstand 500 ms).
+   Die Schnittstelle gibt es nur, wenn der Dienst WinUSB laeuft und die Projekt-GUID eingetragen ist. */
+static BOOL iface_present(const char *inst, int tries)
 {
     static const GUID g = { 0xf7695c56, 0xcf80, 0x4f7e, { 0x94, 0xfd, 0x75, 0x8a, 0xf3, 0x1b, 0xfb, 0x97 } };
     int t;
-    for (t = 0; t < 20; t++) {
+    for (t = 0; t < tries; t++) {
+        if (t) Sleep(500);
         HDEVINFO h = SetupDiGetClassDevsA(&g, inst, NULL, DIGCF_DEVICEINTERFACE | DIGCF_PRESENT);
         if (h != INVALID_HANDLE_VALUE) {
             SP_DEVICE_INTERFACE_DATA d; d.cbSize = sizeof(d);
@@ -191,7 +195,6 @@ static BOOL iface_present(const char *inst)
             SetupDiDestroyDeviceInfoList(h);
             if (ok) return TRUE;
         }
-        Sleep(500);
     }
     return FALSE;
 }
@@ -242,6 +245,10 @@ static int cmd_bind(void)
     int i;
     for (i = 0; i < n; i++) {
         printf("[%d/%d] %s\n", i + 1, n, ids[i]);
+        if (iface_present(ids[i], 1)) {
+            printf("bereits an WinUSB gebunden\nBOUND %s\n", ids[i]); fflush(stdout);
+            continue;
+        }
         HDEVINFO hdi; SP_DEVINFO_DATA dd;
         int r = open_inst(ids[i], DIGCF_PRESENT, &hdi, &dd);
         if (r != 0) {
@@ -250,8 +257,8 @@ static int cmd_bind(void)
         }
         r = do_bind(hdi, &dd);
         SetupDiDestroyDeviceInfoList(hdi);
-        if (r == 0 && !iface_present(ids[i])) { printf("FEHLER: WinUSB-Schnittstelle %s nicht registriert\n", IFACE_GUID); r = 1; }
         if (r == 0 || r == 3) { printf("BOUND %s\n", ids[i]); fflush(stdout); }
+        if (r == 0 && !iface_present(ids[i], 20)) { printf("FEHLER: WinUSB-Schnittstelle %s nicht registriert\n", IFACE_GUID); r = 1; }
         if (r == 3) reboot = TRUE;
         if (r != 0 && r != 3) fail = TRUE;
         show_inst(ids[i]);

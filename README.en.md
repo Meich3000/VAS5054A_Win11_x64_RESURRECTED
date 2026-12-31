@@ -28,7 +28,7 @@ Numerous makeshift solutions have circulated since: packages of unclear origin t
 This project brings the VAS5054A back the clean way:
 
 - **No security feature is disabled.** Memory Integrity and Secure Boot stay on.
-- **Only signed system components.** The VCI runs on Windows' own, Microsoft-signed WinUSB driver.
+- **No third-party kernel driver.** The VCI runs on Windows' own, Microsoft-signed WinUSB driver.
 - **No changes to the diagnostic software.** ODIS, DiagRA-D and the VW D-PDU API remain untouched.
 - **Open, traceable code** under GPL-3.0, built reproducibly.
 
@@ -81,17 +81,21 @@ No other drivers or tools are needed. The installer takes care of the WinUSB bin
 
 If the VAS5054A was not connected during installation: plug it in and run **"VAS5054A verbinden"** from the Start menu.
 
+**Update:** close the diagnostic software and run the new setup without uninstalling first. The backups of the originals are kept. The previous `vas5054a_j2534_pairs.ini` is saved as `vas5054a_j2534_pairs.ini.alt` in the program folder; copy your own entries from it if needed.
+
 **What the installer changes**
 
 | Change | Undone on uninstall |
 |---|---|
 | `C:\Windows\SysWOW64\edicusb.dll` is replaced by the WinUSB replacement | original is restored from the backup |
-| Softing `vecomfw.ini`: `[VAS5054] DebugNoLoad=3` – prevents the D-PDU API from overwriting the VCI firmware | original is restored |
+| Softing `vecomfw.ini`: `[VAS5054] DebugNoLoad=3` – prevents the D-PDU API from overwriting the VCI firmware | original value is restored, other entries are kept |
 | program folder `C:\Program Files (x86)\VAS5054A_J2534` | deleted |
-| J2534 entry `HKLM\SOFTWARE\WOW6432Node\PassThruSupport.04.04\VAS5054A` | deleted |
+| J2534 entry `HKLM\SOFTWARE\WOW6432Node\PassThruSupport.04.04\VAS5054A` | deleted; a pre-existing third-party entry is restored |
 | VCI is bound to the Windows WinUSB driver | binding is removed |
 
-Backups are kept in `%ProgramData%\VAS5054A_J2534\backup`.
+Backups are kept in `%ProgramData%\VAS5054A_J2534\backup`. Only administrators can write there.
+
+If diagnostic software is still running during installation or uninstallation, the setup stops and leaves the existing installation in place. Close the diagnostic software and try again.
 
 **Uninstall:** Windows Settings → Apps → "VAS5054A für Windows 11 (WinUSB + J2534)" → Uninstall.
 
@@ -103,15 +107,18 @@ Backups are kept in `%ProgramData%\VAS5054A_J2534\backup`.
 
 <a id="status"></a>
 ## 5. Status and limitations
-**Tested** on a test bench and in a vehicle (passenger car):
+**Tested with version 1.0.0** on a test bench and in a vehicle (passenger car):
 - diagnostic session entry, identification, automatic installation list, reading coding
 - physical and functional addressing, multi-frame responses
 - **Flash programming successful.** Reference: gateway in 4:07 min
 - installation, uninstallation (all originals restored) and reinstallation
 
+**Version 1.0.2** is a pre-release: checked without a device, the test with VCI and diagnostic software is still pending.
+
 **Limitations**
 - UDS on CAN, 500 kbit/s (ISO 15765). No TP 2.0/KWP 2000, no K-Line, no DoIP.
 - Responses to functional requests are only received from ECUs currently addressed (up to 16 at a time).
+- Frames are only sent on CAN IDs listed in `vas5054a_j2534_pairs.ini`. Other IDs are noted once in the log.
 - The setup file is not code-signed, so Windows SmartScreen shows a warning on first launch.
 - Use at your own risk. Follow the vehicle manufacturer's requirements before flashing, e.g. a stable supply voltage.
 
@@ -148,7 +155,7 @@ The project was developed independently. It is based on the signed original setu
 **Build**
 ```powershell
 $env:LLVM_MINGW = 'C:\path\to\llvm-mingw-20261215-ucrt-x86_64'
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.0.0
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.0.2
 ```
 Inno Setup is expected in `%LOCALAPPDATA%\Programs\Inno Setup 6`. Use `-Iscc <path to ISCC.exe>` for another location.
 

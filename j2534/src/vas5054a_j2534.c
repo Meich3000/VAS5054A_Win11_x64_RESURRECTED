@@ -18,7 +18,7 @@
 #include <stdarg.h>
 #include "pdu_min.h"
 
-#define SHIM_VERSION "1.0.1"
+#define SHIM_VERSION "1.0.2"
 
 /* ------------------------------------------------------------------ J2534 */
 #define STATUS_NOERROR            0x00
@@ -316,16 +316,15 @@ static void deliver_to_layer(UNUM32 respId, const BYTE *p, int len);
 
 static void pend_flush(UNUM32 respId)
 {
-    Pend *prev = NULL, *q = g_pendHead;
-    while (q) {
-        if (q->respId == respId) {
-            if (prev) prev->next = q->next; else g_pendHead = q->next;
-            if (g_pendTail == q) g_pendTail = prev;
-            deliver_to_layer(q->respId, q->data, q->len);
-            free(q);
-            return;
-        }
-        prev = q; q = q->next;
+    /* so lange ausgeben, bis wieder eine mehrteilige Antwort dieser ID auf Flow Control wartet */
+    while (!seg_find_resp(respId)) {
+        Pend *prev = NULL, *q = g_pendHead;
+        while (q && q->respId != respId) { prev = q; q = q->next; }
+        if (!q) return;
+        if (prev) prev->next = q->next; else g_pendHead = q->next;
+        if (g_pendTail == q) g_pendTail = prev;
+        deliver_to_layer(q->respId, q->data, q->len);
+        free(q);
     }
 }
 
@@ -333,17 +332,17 @@ static void deliver_to_layer(UNUM32 respId, const BYTE *p, int len)
 {
     int pi = pair_by_resp(respId);
     if (len <= 0) return;
-    if (len <= 7) {
-        BYTE f[8]; f[0] = (BYTE)len; memcpy(f + 1, p, len);
-        q_push_padded(respId, f, 1 + len);
-        return;
-    }
-    if (seg_find_resp(respId)) {
+    if (seg_find_resp(respId)) {      /* auch kurze Antworten erst nach der laufenden mehrteiligen */
         Pend *q = (Pend *)malloc(sizeof(Pend) + len);
         if (!q) return;
         q->next = NULL; q->respId = respId; q->len = len; memcpy(q->data, p, len);
         if (g_pendTail) g_pendTail->next = q; else g_pendHead = q;
         g_pendTail = q;
+        return;
+    }
+    if (len <= 7) {
+        BYTE f[8]; f[0] = (BYTE)len; memcpy(f + 1, p, len);
+        q_push_padded(respId, f, 1 + len);
         return;
     }
     int i; Seg *s = NULL;
@@ -506,12 +505,14 @@ static Link *func_link_get(UNUM32 funcId)
 }
 
 /* Nachricht an das Steuergeraet. Physikalisch ueber den Link des Paars, funktional ueber die
-   Sendeverbindung der funktionalen ID (Antworten kommen auf den offenen physikalischen Links an). */
+   Sendeverbindung der funktionalen ID (Antworten kommen auf den offenen physikalischen Links an).
+   Die SID wird fuer ein eventuelles 7F xx 78 bei mehrteiliger Antwort gemerkt, ausser bei TesterPresent (0x3E):
+   das laeuft neben der eigentlichen Anfrage und wird nie mehrteilig beantwortet. */
 static BOOL backend_send(UNUM32 id, const BYTE *p, int len)
 {
     PDU_COP_CTRL_DATA c; memset(&c, 0, sizeof(c));
     c.NumSendCycles = 1; c.NumReceiveCycles = 0;
-    BOOL func = is_func(id);
+    BOOL func = is_func(id), keepSid = len <= 0 || p[0] == 0x3E;
     UNUM32 hc = PDU_HANDLE_UNDEF, rc = 1;
     Link *l = NULL;
     EnterCriticalSection(&g_pcs);
@@ -519,11 +520,10 @@ static BOOL backend_send(UNUM32 id, const BYTE *p, int len)
         int i;
         if (g_funcViaPair >= 0) link_get(g_funcViaPair);   /* Gateway-Antworten muessen empfangbar sein */
         l = func_link_get(id);
-        /* SID fuer ein eventuelles 7F xx 78 bei mehrteiliger Antwort */
-        for (i = 0; i < MAX_LINKS; i++) if (g_links[i].used && g_links[i].pi >= 0) g_lastSid[g_links[i].pi] = len > 0 ? p[0] : 0;
+        for (i = 0; i < MAX_LINKS && !keepSid; i++) if (g_links[i].used && g_links[i].pi >= 0) g_lastSid[g_links[i].pi] = p[0];
     } else {
         int pi = pair_by_req(id);
-        if (pi >= 0) { l = link_get(pi); g_lastSid[pi] = len > 0 ? p[0] : 0; }
+        if (pi >= 0) { l = link_get(pi); if (!keepSid) g_lastSid[pi] = p[0]; }
     }
     if (l) rc = pStartCoP(g_hMod, l->hCLL, PDU_COPT_SENDRECV, (UNUM32)len, (UNUM8 *)p, &c, (void *)2, &hc);
     LeaveCriticalSection(&g_pcs);
@@ -579,7 +579,7 @@ static DWORD WINAPI worker(LPVOID self)
         int li;
         for (li = 0; li < MAX_LINKS; li++) {
             for (;;) {
-                PDU_EVENT_ITEM *ev = NULL; UNUM32 rc, hCLL;
+                PDU_EVENT_ITEM *ev = NULL; UNUM32 rc, hCLL; BOOL dead = FALSE;
                 EnterCriticalSection(&g_pcs);
                 if (!g_links[li].used) { LeaveCriticalSection(&g_pcs); break; }
                 hCLL = g_links[li].hCLL;
@@ -594,7 +594,7 @@ static DWORD WINAPI worker(LPVOID self)
                     EnterCriticalSection(&g_pcs);
                     if (g_links[li].used && ev->hCop == g_links[li].hRxCop && (st == PDU_COPST_FINISHED || st == PDU_COPST_CANCELLED) && !g_stop) {
                         g_links[li].hRxCop = start_rx_cop(hCLL);
-                        if (g_links[li].hRxCop == PDU_HANDLE_UNDEF) LOG1("[CLL %lu] Empfaenger konnte nicht neu gestartet werden", hCLL);
+                        if (g_links[li].hRxCop == PDU_HANDLE_UNDEF) dead = TRUE;
                     }
                     LeaveCriticalSection(&g_pcs);
                     break; }
@@ -607,6 +607,14 @@ static DWORD WINAPI worker(LPVOID self)
                 default: break;
                 }
                 pDestroyItem(ev);
+                if (dead) {      /* ohne Empfaenger taub: schliessen, der naechste Sendeauftrag oeffnet den Link neu */
+                    EnterCriticalSection(&g_pcs);
+                    if (g_links[li].used && g_links[li].hCLL == hCLL) {
+                        LOG1("[CLL %lu] Empfaenger nicht neu gestartet, Link wird geschlossen", hCLL);
+                        link_close(&g_links[li]);
+                    }
+                    LeaveCriticalSection(&g_pcs);
+                }
             }
         }
     }
@@ -615,15 +623,17 @@ static DWORD WINAPI worker(LPVOID self)
 }
 
 /* ------------------------------------------------------------------ Laden der D-PDU API */
-#define LOADFN(var, type, name) if (!(var = (type)GetProcAddress(g_pduLib, name))) { LOG1("Export %s fehlt", name); return FALSE; }
+#define LOADFN(var, type, name) if (!(var = (type)GetProcAddress(g_pduLib, name))) { LOG1("Export %s fehlt", name); FreeLibrary(g_pduLib); g_pduLib = NULL; return FALSE; }
 static BOOL pdu_load(void)
 {
     if (g_pduLib) return TRUE;
-    char dir[MAX_PATH]; strcpy(dir, g_pduDll);
+    char dir[MAX_PATH], old[MAX_PATH]; strcpy(dir, g_pduDll);
+    DWORD n = GetDllDirectoryA(sizeof(old), old);      /* Einstellung der Diagnosesoftware danach wiederherstellen */
     char *bs = strrchr(dir, '\\'); if (bs) { *bs = 0; SetDllDirectoryA(dir); }
     g_pduLib = LoadLibraryA(g_pduDll);
-    SetDllDirectoryA(NULL);
-    if (!g_pduLib) { LOG1("LoadLibrary(%s) Fehler %lu", g_pduDll, GetLastError()); return FALSE; }
+    DWORD e = GetLastError();
+    if (bs) SetDllDirectoryA(n > 0 && n < sizeof(old) ? old : NULL);
+    if (!g_pduLib) { LOG1("LoadLibrary(%s) Fehler %lu", g_pduDll, e); return FALSE; }
     LOADFN(pConstruct, T_PDUConstruct, "PDUConstruct");
     LOADFN(pDestruct, T_PDUDestruct, "PDUDestruct");
     LOADFN(pGetModuleIds, T_PDUGetModuleIds, "PDUGetModuleIds");
@@ -818,6 +828,16 @@ long API PassThruReadMsgs(unsigned long ChannelID, PASSTHRU_MSG *pMsg, unsigned 
     return got ? STATUS_NOERROR : ERR_BUFFER_EMPTY;
 }
 
+/* ID ohne Paar: je ID einmal ab LogLevel 1 melden (Tabelle voll: weitere nur ab LogLevel 2) */
+static void log_no_pair(UNUM32 id)
+{
+    static UNUM32 seen[64]; static int nseen;
+    int i;
+    for (i = 0; i < nseen; i++) if (seen[i] == id) { LOG2("Frame auf %08lX ohne Paar, nicht weitergegeben", id); return; }
+    if (nseen < 64) { seen[nseen++] = id; LOG1("CAN-ID %08lX steht nicht in vas5054a_j2534_pairs.ini: Frames werden NICHT gesendet", id); }
+    else LOG2("Frame auf %08lX ohne Paar, nicht weitergegeben", id);
+}
+
 /* Ein Frame vom Layer verarbeiten (Aufrufer haelt g_cs).
    Rueckgabe 1: vollstaendige Nachricht in out/outLen an die ECU senden; 0: lokal verarbeitet
    (FF, FC, CF ohne Abschluss, ID ohne Paar); -1: ungueltige ISO-TP-Folge, Nachricht verworfen. */
@@ -826,13 +846,14 @@ static int on_layer_frame(UNUM32 id, const BYTE *d, int dlc, BYTE **out, int *ou
     BYTE pci = (BYTE)(d[0] >> 4);
     int pi = pair_by_req(id);
     BOOL func = is_func(id);
-    if (pi < 0 && !func) { LOG2("Frame auf %08lX ohne Paar, nicht weitergegeben", id); return 0; }
+    if (pi < 0 && !func) { log_no_pair(id); return 0; }
     if (pci == 0) {
         int L = d[0] & 0x0F;
         if (L == 0 || L > dlc - 1) { LOG1("Single Frame auf %08lX mit Laenge %d ungueltig", id, L); return -1; }
         *out = (BYTE *)malloc(L); memcpy(*out, d + 1, L); *outLen = L; return 1;
     }
-    if (pci == 1 && !func) {
+    if (pci == 1 && func) { LOG1("First Frame auf funktionaler ID %08lX nicht zulaessig (ISO 15765-2)", id); return -1; }
+    if (pci == 1) {
         int total = ((d[0] & 0x0F) << 8) | d[1], i;
         Reasm *r = NULL;
         if (total < 8 || dlc < 8) { LOG1("First Frame auf %08lX ungueltig (Laenge %d, DLC %d)", id, total, dlc); return -1; }
@@ -995,6 +1016,7 @@ long API PassThruIoctl(unsigned long HandleID, unsigned long IoctlID, void *pInp
         }
         return STATUS_NOERROR; }
     case IOCTL_READ_VBATT: {
+        if (!g_open) return fail(ERR_DEVICE_NOT_CONNECTED, "Geraet nicht geoeffnet");
         if (!pOutput) return fail(ERR_NULL_PARAMETER, "VBATT NULL");
         PDU_DATA_ITEM *o = NULL; UNUM32 rc;
         EnterCriticalSection(&g_pcs);
@@ -1007,6 +1029,7 @@ long API PassThruIoctl(unsigned long HandleID, unsigned long IoctlID, void *pInp
         pDestroyItem(o);
         return STATUS_NOERROR; }
     case 0x800E: {   /* READ_J1962PIN_VOLTAGE (VW-Layer layer.c Z. 29407: Zuendung = Pin-Spannung > 8000 mV) */
+        if (!g_open) return fail(ERR_DEVICE_NOT_CONNECTED, "Geraet nicht geoeffnet");
         if (!pOutput) return fail(ERR_NULL_PARAMETER, "Ausgabe NULL");
         UNUM32 pin = pInput ? *(UNUM32 *)pInput : 1, mv = 0, st = 0, rc;
         PDU_DATA_ITEM *o = NULL;

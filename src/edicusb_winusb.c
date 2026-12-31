@@ -413,6 +413,7 @@ static BOOL reset_pipes(Channel *c)
 static BOOL chan_start_io(Channel *c)
 {
     chan_stop_io(c);
+    if (c->stuck) return FALSE;                      /* alter Lesethread lebt noch: kein zweiter auf demselben Puffer */
     EnterCriticalSection(&c->txcs);
     c->txSeq = 0xFFFF;
     c->txLen = 0;

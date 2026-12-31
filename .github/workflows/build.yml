@@ -1,6 +1,7 @@
 # Nachvollziehbarer Bau: feste Werkzeugversionen mit SHA-256-Pruefung, Bau ohne Zeitstempel.
 # Wer dieselben Quellen mit llvm-mingw 20261215 baut, erhaelt byte-gleiche DLL/EXE (siehe SHA256SUMS.txt).
-# Bei einem Tag v* wird der Installer an das Release gehaengt.
+# Bei einem Tag v* haengt ein zweiter Job den Installer an das Release; nur dieser hat Schreibrecht.
+# Actions sind auf Commits festgelegt, nicht auf verschiebbare Tags.
 # SPDX-License-Identifier: GPL-3.0-only
 name: build
 
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   LLVM_MINGW_URL: https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip
@@ -23,7 +24,9 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Werkzeuge laden und pruefen
         shell: pwsh
@@ -47,7 +50,7 @@ jobs:
           $v = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0-dev' }
           ./build.ps1 -Version $v
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: VAS5054A_Setup
           path: |
@@ -55,11 +58,23 @@ jobs:
             out/SHA256SUMS.txt
             out/stage/*
 
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: VAS5054A_Setup
+          path: out
+
       - name: Release anhaengen
-        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release view $env:GITHUB_REF_NAME 2>$null
           if ($LASTEXITCODE) { gh release create $env:GITHUB_REF_NAME --prerelease --title $env:GITHUB_REF_NAME --notes "Gebaut von GitHub Actions aus $env:GITHUB_SHA, Pruefsummen in SHA256SUMS.txt." }
