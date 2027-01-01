@@ -4,21 +4,9 @@
 
 The VAS5054A on Windows 11 x64 – with Memory Integrity enabled, on Windows' own WinUSB driver and without modifying the diagnostic software.
 
-<table>
-<tr>
-<td width="55%"><img src="images/vas5054a.webp" alt="VAS5054A"></td>
-<td>
-<h3>Gateway flash</h3>
-<h1>4:20 min</h1>
-<p>Other interfaces take up to <b>17 min</b> for this.</p>
-<ul>
-<li>Gateway 3Q0907530AA, software 5366</li>
-<li>Version 1.0.2, ODIS, test bench</li>
-<li>two runs, both 4:20 min</li>
-</ul>
-</td>
-</tr>
-</table>
+<img src="images/vas5054a_en.webp" alt="VAS5054A: gateway 3Q0907530AA flashed on the test bench in 1 min 48 s" width="100%">
+
+**Gateway flash in 1:48 min:** 3Q0907530AA, software 5366, version 2.0.0, ODIS, test bench, one run. Version 1.0.2 took 4:16 to 4:20 min, other interfaces take up to 17 min. “World record” refers to the VAS5054A: we know of no faster flash of this gateway with this interface.
 
 <a id="contents"></a>
 ## Contents
@@ -75,7 +63,7 @@ VAS5054A ── USB ── WinUSB driver (Windows, signed by Microsoft)
 <a id="requirements"></a>
 ## 3. Requirements
 - Windows 11 x64. Memory Integrity and Secure Boot may stay enabled.
-- VAS5054A connected via USB.
+- Original VAS5054A connected via USB. **No clones:** Copies of the VAS5054A (clones, Chinese replicas) are explicitly not supported. They exist in countless revisions of widely varying quality, so reliable operation can be neither tested nor promised. Trademark reasons also apply.
 - **Softing D-PDU API 1.20.042** from the manufacturer's original setup (digitally signed by Softing). It is not part of this project.
 - Diagnostic software with J2534 support. Tested with **ODIS-Service 28.0.0** and **DiagRA D 26.12**.
 
@@ -129,7 +117,9 @@ If diagnostic software is still running during installation or uninstallation, t
 - **Flash programming successful.** Reference: gateway in 4:07 min
 - installation, uninstallation (all originals restored) and reinstallation
 
-**Version 1.0.2** has been tested on the bench: update, uninstallation, reinstallation, diagnostic entry, two gateway flashes at 4:20 min each. The test on a vehicle is still pending.
+**Version 1.0.2** has been tested on the bench: update, uninstallation, reinstallation, diagnostic entry, three gateway flashes in 4:16 to 4:20 min.
+
+**Version 2.0.0** has been tested on the bench: update from 1.0.2, diagnostic entry, one gateway flash in 1:48 min. A passive CAN trace of that flash shows no missing frames and no rejected data block. Other ECUs and the test on a vehicle are still pending.
 
 **Limitations**
 - UDS on CAN, 500 kbit/s (ISO 15765). No TP 2.0/KWP 2000, no K-Line, no DoIP.
@@ -154,6 +144,7 @@ The project was developed independently. It is based on the signed original setu
    - Long responses are reported immediately as "response pending" (`7F xx 78`) so the diagnostic software does not give up early. This makes e.g. a 259-byte installation list read reliably.
    - Functional requests (`0x700`, `0x7DF`) go out via dedicated send connections. That they had silently been sent physically to the gateway before only showed up in a passive capture with a second CAN interface.
    - Connections stay open across channel changes, which halved the time to enter diagnostics.
+   - By default, the Softing D-PDU API waits 10 ms after each flow control frame from the ECU. Since version 2.0.0 the parameters `CP_Cs` and `CP_Br` are set to 0, as in the VW diagnostic data. The VCI still respects the minimum separation time requested by an ECU (`STmin`).
 5. **Driver binding with Windows' own means.** The installer assigns Windows' own, Microsoft-signed WinUSB driver to the VCI. No driver file of its own and no certificate is installed.
 6. **Traceable build.** The binaries are built without timestamps. The same sources and the same compiler version give byte-identical files – locally and on GitHub Actions, verifiable via `SHA256SUMS.txt`.
 
@@ -171,7 +162,7 @@ The project was developed independently. It is based on the signed original setu
 **Build**
 ```powershell
 $env:LLVM_MINGW = 'C:\path\to\llvm-mingw-20261215-ucrt-x86_64'
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.0.2
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 2.0.0
 ```
 Inno Setup is expected in `%LOCALAPPDATA%\Programs\Inno Setup 6`. Use `-Iscc <path to ISCC.exe>` for another location.
 

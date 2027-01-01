@@ -1,0 +1,21 @@
+﻿Freie Software – kostenlos und nicht für den Verkauf bestimmt
+
+VAS5054A Win11 x64 RESURRECTED ist freie, quelloffene Software (FOSS) unter der Lizenz GPL-3.0. Das Original gibt es kostenlos auf GitHub:
+
+https://github.com/Meich3000/VAS5054A_Win11_x64_RESURRECTED
+
+Haben Sie für diese Software bezahlt? Dann haben Sie für etwas bezahlt, das es hier kostenlos gibt. Fordern Sie Ihr Geld zurück und laden Sie das Original über den Link oben herunter.
+
+Keine Clones: Nachbauten des VAS5054A (Clones, China-Kopien) werden ausdrücklich nicht unterstützt. Davon gibt es unzählige Revisionen mit sehr unterschiedlicher Qualität, ein zuverlässiger Betrieb lässt sich dafür weder prüfen noch zusagen. Hinzu kommen markenrechtliche Gründe.
+
+----------------------------------------------------------------------
+
+Free software – free of charge and not intended for sale
+
+VAS5054A Win11 x64 RESURRECTED is free and open-source software (FOSS) under the GPL-3.0 license. The original is available free of charge on GitHub:
+
+https://github.com/Meich3000/VAS5054A_Win11_x64_RESURRECTED
+
+Did you pay for this software? Then you paid for something that is available here free of charge. Ask for your money back and download the original from the link above.
+
+No clones: Copies of the VAS5054A (clones, Chinese replicas) are explicitly not supported. They exist in countless revisions of widely varying quality, so reliable operation can be neither tested nor promised. Trademark reasons also apply.

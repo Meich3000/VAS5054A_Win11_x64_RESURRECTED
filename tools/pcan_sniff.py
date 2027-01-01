@@ -69,13 +69,14 @@ try:
     with open(sys.argv[2], 'w', encoding='ascii') as out:
         out.write('# PCAN %s 500 kbit/s Listen-Only bestaetigt, python-can %s\n'
                   % (KANAL, can.__version__))
-        t0 = time.time(); n = 0
+        t0 = tf = time.time(); n = 0
         while time.time() - t0 < dauer:
             m = bus.recv(0.2)
+            if time.time() - tf > 2: out.flush(); tf = time.time()   # Datei auch waehrend des Mitschnitts lesbar
             if m is None: continue
             n += 1
             if m.is_extended_id or not (0x700 <= m.arbitration_id <= 0x7FF): continue
-            out.write('%.3f %03X %s\n' % (m.timestamp, m.arbitration_id, m.data.hex(' ').upper()))
+            out.write('%.6f %03X %s\n' % (m.timestamp, m.arbitration_id, m.data.hex(' ').upper()))
         out.write('# Frames gesamt %d\n' % n)
 finally:
     bus.shutdown()

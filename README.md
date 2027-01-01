@@ -4,21 +4,9 @@
 
 Der VAS5054A unter Windows 11 x64 – mit eingeschalteter Speicherintegrität, über den Windows-eigenen WinUSB-Treiber und ohne Änderungen an der Diagnosesoftware.
 
-<table>
-<tr>
-<td width="55%"><img src="images/vas5054a.webp" alt="VAS5054A"></td>
-<td>
-<h3>Gateway-Flash</h3>
-<h1>4:20 min</h1>
-<p>Andere Interfaces brauchen dafür bis zu <b>17 min</b>.</p>
-<ul>
-<li>Gateway 3Q0907530AA, Software 5366</li>
-<li>Version 1.0.2, ODIS, Prüfstand</li>
-<li>zwei Durchläufe, beide 4:20 min</li>
-</ul>
-</td>
-</tr>
-</table>
+<img src="images/vas5054a_de.webp" alt="VAS5054A: Gateway 3Q0907530AA am Prüfstand in 1 min 48 s geflasht" width="100%">
+
+**Gateway-Flash in 1:48 min:** 3Q0907530AA, Software 5366, Version 2.0.0, ODIS, Prüfstand, ein Durchlauf. Mit Version 1.0.2 waren es 4:16 bis 4:20 min, andere Interfaces brauchen dafür bis zu 17 min. „Weltrekord“ bezieht sich auf den VAS5054A: Uns ist kein schnellerer Flash dieses Gateways mit diesem Interface bekannt.
 
 <a id="inhalt"></a>
 ## Inhalt
@@ -75,7 +63,7 @@ VAS5054A ── USB ── WinUSB-Treiber (Windows, von Microsoft signiert)
 <a id="voraussetzungen"></a>
 ## 3. Voraussetzungen
 - Windows 11 x64. Speicherintegrität und Secure Boot dürfen eingeschaltet bleiben.
-- VAS5054A, angeschlossen per USB.
+- Original-VAS5054A, angeschlossen per USB. **Keine Clones:** Nachbauten des VAS5054A (Clones, China-Kopien) werden ausdrücklich nicht unterstützt. Davon gibt es unzählige Revisionen mit sehr unterschiedlicher Qualität, ein zuverlässiger Betrieb lässt sich dafür weder prüfen noch zusagen. Hinzu kommen markenrechtliche Gründe.
 - **Softing D-PDU API 1.20.042** aus dem Original-Setup des Herstellers (digital signiert von Softing). Sie ist nicht Bestandteil dieses Projekts.
 - Diagnosesoftware mit J2534-Anbindung. Getestet mit **ODIS-Service 28.0.0**, **DiagRA-D 26.12** und vielen weiteren ;o).
 
@@ -129,7 +117,9 @@ Läuft beim Installieren oder Deinstallieren noch Diagnosesoftware, bricht das S
 - **Flashprogrammierung erfolgreich.** Referenz: Gateway in 4:07 min
 - Installation, Deinstallation (alle Originale zurück) und Neuinstallation
 
-**Version 1.0.2** ist am Prüfstand geprüft: Update, Deinstallation, Neuinstallation, Diagnoseeinstieg, zwei Gateway-Flashs in je 4:20 min. Der Test am Fahrzeug steht noch aus.
+**Version 1.0.2** ist am Prüfstand geprüft: Update, Deinstallation, Neuinstallation, Diagnoseeinstieg, drei Gateway-Flashs in 4:16 bis 4:20 min.
+
+**Version 2.0.0** ist am Prüfstand geprüft: Update von 1.0.2, Diagnoseeinstieg, ein Gateway-Flash in 1:48 min. Ein passiver CAN-Mitschnitt zeigt dabei keine fehlenden Rahmen und keinen abgelehnten Datenblock. Weitere Steuergeräte und der Test am Fahrzeug stehen noch aus.
 
 **Grenzen**
 - UDS auf CAN, 500 kbit/s (ISO 15765). Kein TP 2.0/KWP 2000, keine K-Line, kein DoIP.
@@ -154,6 +144,7 @@ Das Projekt ist eigenständig entwickelt. Grundlage sind das signierte Original-
    - Lange Antworten meldet die Schnittstelle sofort als „Antwort ausstehend“ (`7F xx 78`), damit die Diagnosesoftware nicht vorzeitig abbricht. Dadurch wird z. B. eine Verbauliste mit 259 Byte zuverlässig gelesen.
    - Funktionale Anfragen (`0x700`, `0x7DF`) gehen über eigene Sendeverbindungen. Dass sie vorher unbemerkt physikalisch an das Gateway gingen, zeigte erst ein passiver Mitschnitt mit einem zweiten CAN-Interface.
    - Verbindungen bleiben beim Kanalwechsel offen; das halbierte die Einstiegszeit.
+   - Die Softing D-PDU API wartet ab Werk 10 ms nach jeder Freigabe (Flow Control) des Steuergeräts. Ab Version 2.0.0 stehen die Parameter `CP_Cs` und `CP_Br` auf 0, wie in den VW-Diagnosedaten. Den Mindestabstand, den ein Steuergerät selbst vorgibt (`STmin`), hält die VCI weiterhin ein.
 5. **Treiberbindung mit Windows-Bordmitteln.** Der Installer weist der VCI den Windows-eigenen, von Microsoft signierten WinUSB-Treiber zu. Es wird weder eine eigene Treiberdatei noch ein Zertifikat installiert.
 6. **Nachvollziehbar gebaut.** Die Binärdateien entstehen ohne Zeitstempel. Aus denselben Quellen und mit derselben Compiler-Version ergeben sich byte-gleiche Dateien – lokal wie auf GitHub Actions, prüfbar über `SHA256SUMS.txt`.
 
@@ -171,7 +162,7 @@ Das Projekt ist eigenständig entwickelt. Grundlage sind das signierte Original-
 **Bauen**
 ```powershell
 $env:LLVM_MINGW = 'C:\Pfad\zu\llvm-mingw-20261215-ucrt-x86_64'
-powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 1.0.2
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Version 2.0.0
 ```
 Inno Setup wird unter `%LOCALAPPDATA%\Programs\Inno Setup 6` erwartet. Einen anderen Ort gibt man mit `-Iscc <Pfad zu ISCC.exe>` an.
 

@@ -18,7 +18,7 @@
 #include <stdarg.h>
 #include "pdu_min.h"
 
-#define SHIM_VERSION "1.0.2"
+#define SHIM_VERSION "2.0.0"
 
 /* ------------------------------------------------------------------ J2534 */
 #define STATUS_NOERROR            0x00
@@ -469,6 +469,10 @@ static Link *link_open(int pi, UNUM32 funcId)
     cp_set(h, "CP_CanFillerByte", g_filler);
     cp_set(h, "CP_BlockSize", 0);
     cp_set(h, "CP_StMin", 0);
+    /* Vorgabe der Softing-API ist je 10 ms: Pause zwischen Flow Control und naechstem Folgerahmen (Cs) bzw. vor dem
+       eigenen Flow Control (Br). Die VW-ODX-Daten setzen beide auf 0. STmin des Steuergeraets gilt weiterhin. */
+    cp_set(h, "CP_Cs", 0);
+    cp_set(h, "CP_Br", 0);
     cp_set(h, "CP_TesterPresentHandling", 0);
     cp_set(h, "CP_StartMsgIndEnable", 1);       /* Beginn einer mehrteiligen Antwort melden (fuer 0x78 an den Layer) */
     cp_set(h, "CP_TransmitIndEnable", 0);
