@@ -6,7 +6,7 @@ Der VAS5054A unter Windows 11 x64 – mit eingeschalteter Speicherintegrität, �
 
 <img src="images/vas5054a_de.webp" alt="VAS5054A: Gateway 3Q0907530AA am Prüfstand in 1 min 48 s geflasht" width="100%">
 
-**Gateway-Flash in 1:48 min:** 3Q0907530AA, Software 5366, Version 2.0.0, u. a. mit lizenzierter OEM-Software und anderen bekannten Diagnoseprogrammen, die J2534 unterstützen (Blue Gecko, DiagRA-D). Entwicklungsumgebung: HIL-Prüfstand.
+**Gateway-Flash in 1:48 min:** 3Q0907530AA, Software 5366, Version 2.0.0, mit lizenzierter OEM-Software. Läuft auch mit anderen bekannten Diagnoseprogrammen, die J2534 unterstützen (Blue Gecko, DiagRA-D). Entwicklungsumgebung: HIL-Prüfstand.
 
 Mit Version 1.0.2 waren es 4:16 bis 4:20 min, andere VAS5054A-J2534-Integrationen brauch(t)en dafür bis zu 17 min. „Weltrekord“ bezieht sich auf den VAS5054A: Uns ist kein schnellerer Flash dieses Gateways mit diesem Interface bekannt.
 
