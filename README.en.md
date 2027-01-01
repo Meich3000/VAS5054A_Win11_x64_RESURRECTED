@@ -6,7 +6,9 @@ The VAS5054A on Windows 11 x64 – with Memory Integrity enabled, on Windows' ow
 
 <img src="images/vas5054a_en.webp" alt="VAS5054A: gateway 3Q0907530AA flashed on the test bench in 1 min 48 s" width="100%">
 
-**Gateway flash in 1:48 min:** 3Q0907530AA, software 5366, version 2.0.0, ODIS, test bench, one run. Version 1.0.2 took 4:16 to 4:20 min, other interfaces take up to 17 min. “World record” refers to the VAS5054A: we know of no faster flash of this gateway with this interface.
+**Gateway flash in 1:48 min:** 3Q0907530AA, software 5366, version 2.0.0, with licensed OEM software and other well-known diagnostic programs that support J2534 (Blue Gecko, DiagRA-D), among others. Development environment: HIL test bench.
+
+Version 1.0.2 took 4:16 to 4:20 min, other VAS5054A J2534 integrations take (or took) up to 17 min. “World record” refers to the VAS5054A: we know of no faster flash of this gateway with this interface.
 
 <a id="contents"></a>
 ## Contents
